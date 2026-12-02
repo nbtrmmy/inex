@@ -8,6 +8,8 @@
     html, body { margin: 0; height: 100%; background: #0b1020; overflow: hidden; }
     canvas { display: block; }
     #status { position: fixed; left: 12px; bottom: 10px; font: 12px system-ui, sans-serif; color: #8b93a7; pointer-events: none; }
+    #start { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(11,16,32,.88); color: #e6e9f2; font: 600 20px system-ui, sans-serif; border: 0; cursor: pointer; z-index: 10; }
+    #start.hidden { display: none; }
   </style>
   <script type="importmap">
     { "imports": { "three": "/vendor/three/three.module.js" } }
@@ -15,7 +17,9 @@
 </head>
 <body>
   <div id="status">接続中...</div>
+  <button id="start">クリックして音を開始</button>
   <script src="/socket.io/socket.io.js"></script>
+  <script src="/vendor/tone/Tone.js"></script>
   <script type="module">
     import * as THREE from 'three';
 
@@ -130,6 +134,38 @@
       shakeEnergy = Math.max(shakeEnergy, strength);
     }
 
+    // ---------- Sound (Tone.js) ----------
+    // ブラウザは操作があるまで音を出せないので、最初のクリックで開始する
+    const PENTATONIC = ['C4', 'D4', 'E4', 'G4', 'A4', 'C5', 'D5', 'E5', 'G5', 'A5'];
+    let audio = null;       // 開始前は null。null の間は音を鳴らさない
+
+    async function startAudio() {
+      if (audio) return;
+      await Tone.start();
+      const limiter = new Tone.Limiter(-3).toDestination();
+      // 描く: 花が咲くたびにやさしい音。x 位置で音程が決まる(ペンタトニックなので重なっても濁らない)
+      const pluck = new Tone.PolySynth(Tone.Synth, {
+        oscillator: { type: 'triangle' },
+        envelope: { attack: 0.005, decay: 0.3, sustain: 0, release: 0.6 }
+      }).connect(new Tone.Reverb({ decay: 2.5, wet: 0.35 }).connect(limiter));
+      pluck.maxPolyphony = 8;
+      pluck.volume.value = -10;
+      // 振る: 低い「ブーン」。振りの強さに音量とフィルターを連動させる
+      const filter = new Tone.Filter(200, 'lowpass').connect(limiter);
+      const drone = new Tone.Gain(0).connect(filter);
+      const osc = new Tone.Oscillator('A1', 'sawtooth').connect(drone);
+      osc.start();
+      audio = { pluck, drone, filter };
+      document.getElementById('start').classList.add('hidden');
+    }
+    document.getElementById('start').addEventListener('click', startAudio);
+
+    function playFlower(x) {
+      if (!audio) return;
+      const note = PENTATONIC[Math.min(PENTATONIC.length - 1, Math.floor(x * PENTATONIC.length))];
+      audio.pluck.triggerAttackRelease(note, '8n', undefined, 0.5 + Math.random() * 0.3);
+    }
+
     // ---------- Socket ----------
     const statusEl = document.getElementById('status');
     const socket = io();
@@ -140,11 +176,11 @@
     socket.on('draw-clear', clearDrawing);
     socket.on('draw', d => {
       const p = toWorld(d.x, d.y);
-      if (d.type === 'start') { current = newStroke(p); spawnFlower(p, current.hue); return; }
+      if (d.type === 'start') { current = newStroke(p); spawnFlower(p, current.hue); playFlower(d.x); return; }
       if (!current) return;                                 // start を取りこぼした場合は無視
       if (d.type === 'move' || d.type === 'end') {
         addPoint(current, p);
-        if (current.last.distanceTo(p) >= FLOWER_SPACING) { spawnFlower(p, current.hue); current.last.copy(p); }
+        if (current.last.distanceTo(p) >= FLOWER_SPACING) { spawnFlower(p, current.hue); playFlower(d.x); current.last.copy(p); }
       }
       if (d.type === 'end') current = null;
     });
@@ -172,6 +208,11 @@
         if (k >= 1) { scene.remove(r); r.geometry.dispose(); r.material.dispose(); rings.splice(i, 1); continue; }
         r.scale.setScalar(0.01 + u.max * (1 - Math.pow(1 - k, 2)));
         r.material.opacity = 0.8 * (1 - k);
+      }
+
+      if (audio) {                                          // 振りの強さ → ブーンの音量と明るさ
+        audio.drone.gain.rampTo(Math.min(0.5, shakeEnergy * 0.6), 0.05);
+        audio.filter.frequency.rampTo(200 + shakeEnergy * 1500, 0.05);
       }
 
       shakeEnergy *= Math.pow(0.02, dt);

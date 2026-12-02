@@ -19,6 +19,7 @@ if (!fs.existsSync(certPath) || !fs.existsSync(keyPath)) {
 const app = express();
 app.disable('x-powered-by');
 app.use('/vendor/three', express.static(path.join(root, 'node_modules/three/build')));
+app.use('/vendor/tone', express.static(path.join(root, 'node_modules/tone/build')));
 app.get('/', (_req, res) => res.redirect('/input'));
 app.get('/input', (_req, res) => res.sendFile(path.join(root, 'client/input/index.html')));
 app.get('/display', (_req, res) => res.sendFile(path.join(root, 'client/display/index.html')));
