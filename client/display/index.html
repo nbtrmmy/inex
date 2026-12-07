@@ -5,10 +5,53 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>inEX Display</title>
   <style>
-    html, body { margin: 0; height: 100%; background: #0b1020; overflow: hidden; }
+    :root {
+      --bg: #151515;
+      --lime: #b8ff1f;
+      --ink: #e6e6e6;
+      --dim: #7d7d7d;
+      --rule: rgba(255, 255, 255, .32);
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+    html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
     canvas { display: block; }
-    #status { position: fixed; left: 12px; bottom: 10px; font: 12px system-ui, sans-serif; color: #8b93a7; pointer-events: none; }
-    #start { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(11,16,32,.88); color: #e6e9f2; font: 600 20px system-ui, sans-serif; border: 0; cursor: pointer; z-index: 10; }
+
+    /* ---------- HUD (画面に重ねる文字・ブロック) ---------- */
+    #hud { position: fixed; inset: 0; pointer-events: none; font: 10px/1.5 var(--mono); color: var(--ink); letter-spacing: .08em; text-transform: uppercase; }
+    .tl { position: absolute; left: 24px; top: 18px; }
+    .tl b { font-size: 13px; letter-spacing: .02em; text-transform: none; }
+    .tl span, .br span { color: var(--dim); }
+    .tr { position: absolute; right: 24px; top: 18px; display: flex; gap: 10px; align-items: center; }
+    .badge { background: var(--lime); color: var(--bg); font-weight: 700; padding: 2px 7px; border-radius: 6px; }
+    .badge.off { background: var(--dim); }
+    .rule { position: absolute; left: 24px; right: 24px; border-top: 1px dashed var(--rule); }
+    .rule.top { top: 64px; }
+    .rule.bottom { bottom: 64px; }
+
+    .block { position: absolute; background: var(--lime); color: var(--bg); display: flex; align-items: center; justify-content: center;
+             writing-mode: vertical-rl; font-weight: 700; letter-spacing: .25em; overflow: hidden;
+             background-image: repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 1px, transparent 1px 7px); }
+    .block.b1 { left: 0; top: 22%; width: 5.5vw; height: 30vh; font-size: 11px; }
+    .block.b2 { right: 8vw; top: 52%; width: 2.6vw; height: 15vh; font-size: 9px; }
+    .block.b3 { left: 36%; top: 70%; width: 3vw; height: 18vh; opacity: .9; background-image: radial-gradient(circle, rgba(0,0,0,.45) 1px, transparent 1.6px); background-size: 5px 5px; }
+
+    .cols { position: absolute; width: 1.1vw; background-image: radial-gradient(circle, currentColor 1px, transparent 1.5px); background-size: 6px 6px; }
+    .cols.c1 { left: 38%; top: 12%; height: 56%; color: var(--lime); opacity: .55; }
+    .cols.c2 { right: 13%; top: 9%; height: 80%; color: #fff; opacity: .22; }
+    .cols.c3 { left: 9%; top: 70%; height: 20%; color: var(--lime); opacity: .4; }
+
+    .meters { position: absolute; left: 24px; bottom: 78px; display: grid; gap: 6px; }
+    .m { display: grid; grid-template-columns: 48px 140px 40px; align-items: center; gap: 8px; }
+    .m i { display: block; height: 6px; border: 1px solid var(--dim); }
+    .m i b { display: block; height: 100%; width: 0; background: var(--lime); }
+    .m em { font-style: normal; color: var(--dim); }
+    .br { position: absolute; right: 24px; bottom: 78px; text-align: right; }
+    .bl { position: absolute; left: 24px; bottom: 30px; color: var(--dim); }
+    .bl b { color: var(--ink); font-weight: 400; }
+
+    #start { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(21,21,21,.92); border: 0; cursor: pointer; z-index: 10;
+             font: 700 14px var(--mono); letter-spacing: .2em; color: var(--bg); }
+    #start span { background: var(--lime); padding: 14px 22px; }
     #start.hidden { display: none; }
   </style>
   <script type="importmap">
@@ -16,21 +59,43 @@
   </script>
 </head>
 <body>
-  <div id="status">接続中...</div>
-  <button id="start">クリックして音を開始</button>
+  <div id="hud">
+    <div class="tl"><b>inEX</b> / interactive expression<br><span>SAG1 — 2026 — draw · speak · shake</span></div>
+    <div class="tr"><span id="status">connecting</span><span class="badge off" id="live">LIVE</span></div>
+    <div class="rule top"></div>
+    <div class="block b1">Express yourself.</div>
+    <div class="block b2">Your way.</div>
+    <div class="block b3"></div>
+    <div class="cols c1"></div><div class="cols c2"></div><div class="cols c3"></div>
+    <div class="meters">
+      <div class="m"><span>draw</span><i><b id="mDraw"></b></i><em id="vDraw">0.00</em></div>
+      <div class="m"><span>voice</span><i><b id="mVoice"></b></i><em id="vVoice">0.00</em></div>
+      <div class="m"><span>shake</span><i><b id="mShake"></b></i><em id="vShake">0.00</em></div>
+    </div>
+    <div class="br"><span id="clock">00:00:00</span><br><span id="count">flowers 000</span></div>
+    <div class="rule bottom"></div>
+    <div class="bl"><b>Express Yourself. Your Way.</b> — open /input on your phone</div>
+  </div>
+  <button id="start"><span>CLICK TO START SOUND</span></button>
+
   <script src="/socket.io/socket.io.js"></script>
   <script src="/vendor/tone/Tone.js"></script>
   <script type="module">
     import * as THREE from 'three';
 
+    const LIME = new THREE.Color(0xb8ff1f);
+    const WHITE = new THREE.Color(0xf2f2f2);
+    const BG = 0x151515;
+
     // ---------- Scene ----------
     const WORLD_H = 10;                       // ワールドの高さ(横幅は画面比率で決まる)
     const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    document.body.appendChild(renderer.domElement);
+    const PR = Math.min(devicePixelRatio, 2);
+    renderer.setPixelRatio(PR);
+    document.body.prepend(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0b1020);
+    scene.background = new THREE.Color(BG);
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
     let worldW = WORLD_H;
 
@@ -47,14 +112,51 @@
 
     // 入力は 0..1 の座標。ワールド座標に変換する
     const toWorld = (x, y) => new THREE.Vector3((x - 0.5) * worldW, (0.5 - y) * WORLD_H, 0);
-    const color = (h, s = 0.75, l = 0.62) => new THREE.Color().setHSL(((h % 1) + 1) % 1, s, l);
 
-    // ---------- Voice: 中央の図形(音量で大きさと色が変わる) ----------
-    const blob = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(1, 2),
-      new THREE.MeshBasicMaterial({ color: color(0.55), wireframe: true, transparent: true, opacity: 0.55 })
+    // ---------- 点群の地形(背景。声で盛り上がる) ----------
+    const T_ROWS = 46, T_COLS = 180;
+    const terrainGeo = new THREE.BufferGeometry();
+    const tPos = new Float32Array(T_ROWS * T_COLS * 3);
+    const tCol = new Float32Array(T_ROWS * T_COLS * 3);
+    for (let r = 0; r < T_ROWS; r++) {
+      const depth = r / (T_ROWS - 1);                     // 0 = 手前(下), 1 = 奥(上)
+      const b = 0.9 - depth * 0.65;
+      for (let c = 0; c < T_COLS; c++) {
+        const i = (r * T_COLS + c) * 3;
+        tCol[i] = tCol[i + 1] = tCol[i + 2] = b;
+      }
+    }
+    terrainGeo.setAttribute('position', new THREE.BufferAttribute(tPos, 3));
+    terrainGeo.setAttribute('color', new THREE.BufferAttribute(tCol, 3));
+    const terrain = new THREE.Points(terrainGeo, new THREE.PointsMaterial({ size: 1.6 * PR, sizeAttenuation: false, vertexColors: true }));
+    terrain.frustumCulled = false;
+    scene.add(terrain);
+
+    function updateTerrain(t, boost) {
+      for (let r = 0; r < T_ROWS; r++) {
+        const depth = r / (T_ROWS - 1);
+        const baseY = -WORLD_H / 2 + 0.25 + Math.pow(depth, 0.85) * WORLD_H * 0.42;
+        const amp = (0.35 + boost * 1.8) * (1 - depth * 0.5);
+        for (let c = 0; c < T_COLS; c++) {
+          const u = c / (T_COLS - 1);
+          const h = Math.sin(u * 7.1 + depth * 3.0 + t * 0.35) * 0.5
+                  + Math.sin(u * 13.3 - depth * 5.2 + t * 0.23) * 0.3
+                  + Math.sin(u * 23.0 + depth * 9.0 - t * 0.5) * 0.2;
+          const i = (r * T_COLS + c) * 3;
+          tPos[i] = (u - 0.5) * worldW * 1.04;
+          tPos[i + 1] = baseY + (1 - Math.abs(h)) * amp;   // 1-|h| で尾根のような形になる
+          tPos[i + 2] = -3 - depth;
+        }
+      }
+      terrainGeo.attributes.position.needsUpdate = true;
+    }
+
+    // ---------- Voice: 点でできた球(音量で大きさと色が変わる) ----------
+    const blob = new THREE.Points(
+      new THREE.IcosahedronGeometry(1, 6),
+      new THREE.PointsMaterial({ color: WHITE, size: 1.8 * PR, sizeAttenuation: false, transparent: true, opacity: 0.85 })
     );
-    blob.position.z = -1;
+    blob.position.set(0, 0.9, -1);
     scene.add(blob);
     let voiceTarget = 0, voiceLevel = 0;
 
@@ -62,21 +164,20 @@
     const MAX_POINTS = 2000, MAX_FLOWERS = 250, FLOWER_SPACING = 0.7;
     const strokes = [];
     const flowers = [];
-    let current = null;
+    let current = null, drawActivity = 0;
 
     const petalGeo = new THREE.CircleGeometry(0.5, 20);
     const centerGeo = new THREE.CircleGeometry(0.16, 16);
-    const centerMat = new THREE.MeshBasicMaterial({ color: 0xffe9a8 });
+    const centerMat = new THREE.MeshBasicMaterial({ color: BG });
 
     function newStroke(p) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_POINTS * 3), 3));
       geo.setDrawRange(0, 0);
-      const hue = Math.random();
-      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: color(hue, 0.8, 0.7) }));
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: WHITE, transparent: true, opacity: 0.9 }));
       line.frustumCulled = false;
       scene.add(line);
-      const s = { line, count: 0, hue, last: p.clone() };
+      const s = { line, count: 0, lime: Math.random() < 0.75, last: p.clone() };   // 線ごとに花の色(ライム or 白)を決める
       strokes.push(s);
       addPoint(s, p);
       return s;
@@ -87,10 +188,11 @@
       s.line.geometry.attributes.position.needsUpdate = true;
       s.line.geometry.setDrawRange(0, s.count);
     }
-    function spawnFlower(p, hue) {
+    function spawnFlower(p, lime) {
       const g = new THREE.Group();
       const petals = 5 + Math.floor(Math.random() * 3);
-      const mat = new THREE.MeshBasicMaterial({ color: color(hue + (Math.random() - 0.5) * 0.12, 0.85, 0.66), transparent: true, opacity: 0.9 });
+      const base = lime ? LIME : WHITE;
+      const mat = new THREE.MeshBasicMaterial({ color: base.clone().multiplyScalar(0.85 + Math.random() * 0.15), transparent: true, opacity: 0.95 });
       for (let i = 0; i < petals; i++) {
         const petal = new THREE.Mesh(petalGeo, mat);
         const a = (i / petals) * Math.PI * 2;
@@ -120,17 +222,29 @@
       flowers.length = 0;
     }
 
-    // ---------- Shake: 広がるリング + 画面の揺れ ----------
-    const rings = [];
-    let shakeEnergy = 0;
-    function pulse(strength) {
-      const mat = new THREE.MeshBasicMaterial({ color: color(Math.random(), 0.8, 0.65), transparent: true, opacity: 0.8, side: THREE.DoubleSide });
-      const ring = new THREE.Mesh(new THREE.RingGeometry(0.95, 1, 64), mat);
-      ring.position.z = -0.5;
-      ring.userData = { born: performance.now(), max: 3 + strength * 12, life: 900 + strength * 700 };
-      ring.scale.setScalar(0.01);
-      scene.add(ring);
-      rings.push(ring);
+    // ---------- Shake: ライムのグリッチバー + 画面の揺れ ----------
+    const bars = [];
+    const barGeo = new THREE.PlaneGeometry(1, 1);
+    const hudBlocks = [...document.querySelectorAll('.block')];
+    let shakeEnergy = 0, glitchTimer = null;
+
+    function glitch(strength) {
+      const n = 2 + Math.round(strength * 6);
+      for (let i = 0; i < n; i++) {
+        const lime = Math.random() < 0.7;
+        const mat = new THREE.MeshBasicMaterial({ color: lime ? LIME : WHITE, transparent: true, opacity: lime ? 0.9 : 0.5 });
+        const bar = new THREE.Mesh(barGeo, mat);
+        const tall = Math.random() < 0.7;                 // 縦長が多め、たまに横長
+        bar.scale.set(tall ? 0.05 + Math.random() * 0.5 : 1 + Math.random() * 3, tall ? 0.6 + Math.random() * WORLD_H * 0.5 : 0.04 + Math.random() * 0.08, 1);
+        bar.position.set((Math.random() - 0.5) * worldW, (Math.random() - 0.5) * WORLD_H, -0.5);
+        bar.userData = { born: performance.now(), life: 150 + Math.random() * 350 + strength * 200 };
+        scene.add(bar);
+        bars.push(bar);
+      }
+      // HUD のライムブロックも一瞬ずらす
+      for (const el of hudBlocks) el.style.transform = `translate(${(Math.random() - 0.5) * 40 * strength}px, ${(Math.random() - 0.5) * 20 * strength}px)`;
+      clearTimeout(glitchTimer);
+      glitchTimer = setTimeout(() => hudBlocks.forEach(el => el.style.transform = ''), 120);
       shakeEnergy = Math.max(shakeEnergy, strength);
     }
 
@@ -168,22 +282,43 @@
 
     // ---------- Socket ----------
     const statusEl = document.getElementById('status');
+    const liveEl = document.getElementById('live');
     const socket = io();
-    socket.on('connect', () => { statusEl.textContent = '接続成功'; socket.emit('join-display'); });
-    socket.on('disconnect', () => statusEl.textContent = '切断');
+    socket.on('connect', () => { statusEl.textContent = 'connected'; liveEl.classList.remove('off'); socket.emit('join-display'); });
+    socket.on('disconnect', () => { statusEl.textContent = 'disconnected'; liveEl.classList.add('off'); });
     socket.on('voice', d => { voiceTarget = d.volume; });
-    socket.on('shake', d => pulse(d.strength));
+    socket.on('shake', d => glitch(d.strength));
     socket.on('draw-clear', clearDrawing);
     socket.on('draw', d => {
+      drawActivity = Math.min(1, drawActivity + 0.12);
       const p = toWorld(d.x, d.y);
-      if (d.type === 'start') { current = newStroke(p); spawnFlower(p, current.hue); playFlower(d.x); return; }
+      if (d.type === 'start') { current = newStroke(p); spawnFlower(p, current.lime); playFlower(d.x); return; }
       if (!current) return;                                 // start を取りこぼした場合は無視
       if (d.type === 'move' || d.type === 'end') {
         addPoint(current, p);
-        if (current.last.distanceTo(p) >= FLOWER_SPACING) { spawnFlower(p, current.hue); playFlower(d.x); current.last.copy(p); }
+        if (current.last.distanceTo(p) >= FLOWER_SPACING) { spawnFlower(p, current.lime); playFlower(d.x); current.last.copy(p); }
       }
       if (d.type === 'end') current = null;
     });
+
+    // ---------- HUD の数値 ----------
+    const hud = {
+      mDraw: document.getElementById('mDraw'), vDraw: document.getElementById('vDraw'),
+      mVoice: document.getElementById('mVoice'), vVoice: document.getElementById('vVoice'),
+      mShake: document.getElementById('mShake'), vShake: document.getElementById('vShake'),
+      clock: document.getElementById('clock'), count: document.getElementById('count')
+    };
+    let hudNext = 0;
+    function updateHud(now) {
+      if (now < hudNext) return;                            // 文字の更新は 10fps で十分
+      hudNext = now + 100;
+      const set = (m, v, x) => { m.style.width = (x * 100).toFixed(0) + '%'; v.textContent = x.toFixed(2); };
+      set(hud.mDraw, hud.vDraw, drawActivity);
+      set(hud.mVoice, hud.vVoice, Math.min(1, voiceLevel));
+      set(hud.mShake, hud.vShake, Math.min(1, shakeEnergy));
+      hud.clock.textContent = new Date().toTimeString().slice(0, 8);
+      hud.count.textContent = 'flowers ' + String(flowers.length).padStart(3, '0');
+    }
 
     // ---------- Loop ----------
     const clock = new THREE.Clock();
@@ -192,22 +327,23 @@
 
       voiceLevel += (voiceTarget - voiceLevel) * Math.min(1, dt * 10);
       voiceTarget *= Math.pow(0.15, dt);                    // 入力が止まったら自然に静まる
+      updateTerrain(t, voiceLevel);
       blob.scale.setScalar(0.8 + voiceLevel * 4.5);
-      blob.rotation.x = t * 0.3; blob.rotation.y = t * 0.45;
-      blob.material.color.copy(color(0.55 + voiceLevel * 0.35));
+      blob.rotation.x = t * 0.2; blob.rotation.y = t * 0.3;
+      blob.material.color.copy(WHITE).lerp(LIME, Math.min(1, voiceLevel * 2));
 
-      for (let i = flowers.length - 1; i >= 0; i--) {
-        const g = flowers[i], u = g.userData;
+      for (const g of flowers) {
+        const u = g.userData;
         const k = Math.min(1, (now - u.born) / 600);
         g.scale.setScalar(u.size * (1 - Math.pow(1 - k, 3)));  // ease-out で咲く
         g.rotation.z += u.spin * dt;
       }
 
-      for (let i = rings.length - 1; i >= 0; i--) {
-        const r = rings[i], u = r.userData, k = (now - u.born) / u.life;
-        if (k >= 1) { scene.remove(r); r.geometry.dispose(); r.material.dispose(); rings.splice(i, 1); continue; }
-        r.scale.setScalar(0.01 + u.max * (1 - Math.pow(1 - k, 2)));
-        r.material.opacity = 0.8 * (1 - k);
+      for (let i = bars.length - 1; i >= 0; i--) {
+        const b = bars[i], k = (now - b.userData.born) / b.userData.life;
+        if (k >= 1) { scene.remove(b); b.material.dispose(); bars.splice(i, 1); continue; }
+        b.visible = Math.random() > 0.15;                   // ちらつき
+        b.material.opacity *= 0.97;
       }
 
       if (audio) {                                          // 振りの強さ → ブーンの音量と明るさ
@@ -216,9 +352,11 @@
       }
 
       shakeEnergy *= Math.pow(0.02, dt);
+      drawActivity *= Math.pow(0.3, dt);
       camera.position.x = (Math.random() - 0.5) * shakeEnergy * 0.5;
       camera.position.y = (Math.random() - 0.5) * shakeEnergy * 0.5;
 
+      updateHud(now);
       renderer.render(scene, camera);
     });
   </script>
