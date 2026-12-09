@@ -1,0 +1,140 @@
+import { createExperience } from './experience.js';
+
+const experience = createExperience();
+const socket = io();
+const status = document.getElementById('status');
+const notes = new Set();
+let started = false;
+function updateStatus() {
+  status.textContent = [socket.connected ? 'あなたの表現を共有中' : '再接続中 · この画面では操作できます', ...notes].join(' · ');
+}
+socket.on('connect', updateStatus);
+socket.on('disconnect', updateStatus);
+
+// Local feedback never waits for the network and never receives other participants' input.
+function send(event, data = {}) {
+  experience.receive(event, { ...data, sourceId: 'local' });
+  if (socket.connected) socket.emit(event, data);
+}
+
+let stream, audioContext, micFrame;
+async function startMicrophone() {
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('unavailable');
+    // Request and resume in the initial user gesture, before awaiting permission.
+    audioContext = new AudioContext();
+    const resume = audioContext.resume();
+    const permission = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    const results = await Promise.allSettled([permission, resume]);
+    if (results[0].status === 'fulfilled') stream = results[0].value;
+    if (results.some(result => result.status === 'rejected')) throw new Error('microphone');
+    const source = audioContext.createMediaStreamSource(stream);
+    const analyser = audioContext.createAnalyser();
+    analyser.fftSize = 2048;
+    source.connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    let last = -Infinity;
+    function tick(now) {
+      if (now - last >= 100) {
+        last = now;
+        analyser.getFloatTimeDomainData(samples);
+        let sum = 0;
+        for (const sample of samples) sum += sample * sample;
+        send('voice', { volume: Math.min(1, Math.sqrt(sum / samples.length) * 5) });
+      }
+      micFrame = requestAnimationFrame(tick);
+    }
+    micFrame = requestAnimationFrame(tick);
+    stream.getAudioTracks()[0].addEventListener('ended', () => {
+      cancelAnimationFrame(micFrame);
+      send('voice', { volume: 0 });
+      notes.add('マイクが停止しました。再読み込みで再開'); updateStatus();
+    });
+  } catch {
+    stream?.getTracks().forEach(track => track.stop());
+    await audioContext?.close().catch(() => {});
+    notes.add('マイクを使うにはブラウザで許可して再読み込み');
+  }
+  updateStatus();
+}
+async function startMotion() {
+  try {
+    if (typeof DeviceMotionEvent === 'undefined') {
+      notes.add('この端末は振る操作に非対応'); return;
+    }
+    if (typeof DeviceMotionEvent.requestPermission === 'function') {
+      const permission = await DeviceMotionEvent.requestPermission();
+      if (permission !== 'granted') throw new Error('denied');
+    }
+    let last = -Infinity;
+    window.addEventListener('devicemotion', event => {
+      if (document.hidden) return;
+      const a = event.accelerationIncludingGravity;
+      if (!a || ![a.x, a.y, a.z].every(Number.isFinite)) return;
+      const now = performance.now();
+      if (now - last < 100) return;
+      last = now;
+      const strength = Math.min(1, Math.max(0, (Math.abs(Math.hypot(a.x, a.y, a.z) - 9.81) - 1) / 15));
+      if (strength > 0) send('shake', { strength });
+    });
+  } catch {
+    notes.add('振る操作を使うには動きへのアクセスを許可して再読み込み');
+  } finally { updateStatus(); }
+}
+document.getElementById('start').addEventListener('click', () => {
+  if (started) return;
+  started = true;
+  document.getElementById('welcome').classList.add('hidden');
+  // Start all three from the same tap; no mode selection is needed afterward.
+  experience.startAudio().catch(() => { notes.add('音の再生を開始できませんでした'); updateStatus(); });
+  if (window.isSecureContext) {
+    startMotion();
+    startMicrophone();
+  } else {
+    notes.add('マイク・振る操作にはHTTPS接続が必要です');
+  }
+  updateStatus();
+});
+
+const canvas = experience.canvas;
+let pointerId = null, lastDraw = -Infinity, lastPoint = null;
+const point = event => {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+    y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height))
+  };
+};
+canvas.addEventListener('pointerdown', event => {
+  if (!started || pointerId !== null || (event.pointerType === 'mouse' && event.button !== 0)) return;
+  pointerId = event.pointerId;
+  canvas.setPointerCapture(pointerId);
+  lastPoint = point(event); lastDraw = performance.now();
+  send('draw', { type: 'start', ...lastPoint });
+});
+canvas.addEventListener('pointermove', event => {
+  if (event.pointerId !== pointerId) return;
+  lastPoint = point(event);
+  const now = performance.now();
+  if (now - lastDraw < 16) return;
+  lastDraw = now;
+  send('draw', { type: 'move', ...lastPoint });
+});
+function end(event) {
+  if (event.pointerId !== pointerId) return;
+  send('draw', { type: 'end', ...(event.type === 'pointerup' ? point(event) : lastPoint) });
+  pointerId = null;
+}
+for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(event, end);
+document.getElementById('clear').addEventListener('click', () => {
+  if (pointerId !== null && canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+  pointerId = null;
+  send('draw-clear');
+});
+window.addEventListener('pagehide', () => {
+  cancelAnimationFrame(micFrame);
+  stream?.getTracks().forEach(track => track.stop());
+  audioContext?.close().catch(() => {});
+  socket.disconnect();
+});
+window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
