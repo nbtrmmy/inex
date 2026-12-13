@@ -1,10 +1,10 @@
-import { attachRelay } from './relay.js';
+import express from 'express';
 import fs from 'node:fs';
 import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import express from 'express';
 import { Server } from 'socket.io';
+import { attachRelay } from './relay.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const certPath = path.join(root, 'certs', 'dev-cert.pem');
@@ -26,13 +26,16 @@ app.get('/', (_req, res) => res.redirect('/input'));
 app.get('/input', (_req, res) => res.sendFile(path.join(root, 'client/input/index.html')));
 app.get('/display', (_req, res) => res.sendFile(path.join(root, 'client/display/index.html')));
 
-const httpsServer = https.createServer({
-  cert: fs.readFileSync(certPath),
-  key: fs.readFileSync(keyPath)
-}, app);
+const httpsServer = https.createServer(
+  {
+    cert: fs.readFileSync(certPath),
+    key: fs.readFileSync(keyPath),
+  },
+  app
+);
 const io = new Server(httpsServer, {
   maxHttpBufferSize: 10_000,
-  cors: { origin: false }
+  cors: { origin: false },
 });
 
 attachRelay(io);

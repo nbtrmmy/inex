@@ -100,7 +100,7 @@ export function createExperience({ onShake } = {}) {
     const BRUSH_MIN = 0.05;            // 速く描いたときの細さ
     const FAST = 30;                   // この速さ(ワールド単位/秒)以上を「速い」とする
     const DRY_TIME = 3000;             // ライムから白に乾くまでの時間(ms)
-    const MAX_STROKE_POINTS = 1500, MAX_STROKES = 60;
+    const MAX_STROKE_POINTS = 1500, MAX_STROKES = 150;   // 50人が同時に描いても、すぐには消えない数
     const HEAD_SWELL = 1.8;            // 筆先のふくらみ(大きいほど先端が太い)
     const TAIL_THIN = 0.35;            // 先端から離れた部分の太さの割合(小さいほど細い)
     const BLEED_SPACING = 0.07;        // この距離ごとに、にじみが1つ生まれる
@@ -115,7 +115,7 @@ export function createExperience({ onShake } = {}) {
     const ringGeo = new THREE.RingGeometry(0.2, 0.26, 48);
     const dotGeo = new THREE.CircleGeometry(0.07, 24);
 
-    function newStroke(p, sourceId) {
+    function newStroke(p, sourceId, hue) {
       if (strokes.length >= MAX_STROKES) {                  // 多すぎたら一番古い線から消す
         const old = strokes.shift();
         if (active.get(old.sourceId) === old) active.delete(old.sourceId);
@@ -131,13 +131,15 @@ export function createExperience({ onShake } = {}) {
       mesh.userData.sourceId = sourceId;
       mesh.position.z = 0.1;
       mesh.frustumCulled = false;
+      // その人の色(スマホの画面と同じ色)。色が無ければライム
+      const color = typeof hue === 'number' ? new THREE.Color().setHSL(hue, 0.9, 0.6) : LIME.clone();
       // 指先の目印(リング + 点)。描いている間だけ表示する
       const marker = new THREE.Group();
-      marker.add(new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: LIME })));
-      marker.add(new THREE.Mesh(dotGeo, new THREE.MeshBasicMaterial({ color: LIME })));
+      marker.add(new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color })));
+      marker.add(new THREE.Mesh(dotGeo, new THREE.MeshBasicMaterial({ color })));
       marker.position.set(p.x, p.y, 0.5);
       scene.add(mesh, marker);
-      const s = { sourceId, mesh, marker, pos: p.clone(), vel: new THREE.Vector3(), target: p.clone(), pts: [], active: true, ended: 0,
+      const s = { sourceId, color, mesh, marker, pos: p.clone(), vel: new THREE.Vector3(), target: p.clone(), pts: [], active: true, ended: 0,
                   speed: 0, w: BRUSH_MAX * 0.5, travelled: 0, bleedAcc: 0, swell: 1, lastBurst: 0, dirty: true };
       strokes.push(s);
       strokeTotal++;
@@ -187,9 +189,9 @@ export function createExperience({ onShake } = {}) {
         s.dirty = true;
       }
 
-      // 描いている間はライム、離したら白へ乾いていく
+      // 描いている間はその人の色、離したら白へ乾いていく(誰が描いたかは、描いている間だけわかる)
       const age = s.active ? 0 : Math.min(1, (now - s.ended) / DRY_TIME);
-      s.mesh.material.color.copy(LIME).lerp(AGED, smooth(age));
+      s.mesh.material.color.copy(s.color).lerp(AGED, smooth(age));
       if (s.dirty) { buildStroke(s); s.dirty = false; }
     }
 
@@ -506,7 +508,7 @@ export function createExperience({ onShake } = {}) {
       let current = active.get(sourceId);
       if (d.type === 'start') {
         if (current) endStroke(current);
-        active.set(sourceId, newStroke(p, sourceId)); playNote(d.x); return;
+        active.set(sourceId, newStroke(p, sourceId, d.hue)); playNote(d.x); return;
       }
       if (!current) return;                                 // start を取りこぼした場合は無視
       current.target.copy(p);                               // 筆先はこの位置を追いかける

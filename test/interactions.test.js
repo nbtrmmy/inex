@@ -35,8 +35,8 @@ const named = (scene, name) => scene.children.filter(object => object.name === n
 
 test('simultaneous participants keep separate brush strokes and clear only their own marks', () => {
   const { experience: e, scene, tick } = sceneHarness();
-  e.receive('draw', { sourceId: 'a', type: 'start', x: 0.1, y: 0.5 });
-  e.receive('draw', { sourceId: 'b', type: 'start', x: 0.9, y: 0.5 });
+  e.receive('draw', { sourceId: 'a', type: 'start', x: 0.1, y: 0.5, hue: 0 });
+  e.receive('draw', { sourceId: 'b', type: 'start', x: 0.9, y: 0.5, hue: 0.5 });
   e.receive('draw', { sourceId: 'a', type: 'move', x: 0.2, y: 0.5 });
   e.receive('draw', { sourceId: 'b', type: 'move', x: 0.8, y: 0.5 });
   tick(); tick(); tick();
@@ -44,6 +44,7 @@ test('simultaneous participants keep separate brush strokes and clear only their
   assert.equal(strokes.length, 2);
   const [a, b] = strokes;
   assert.equal(a.userData.sourceId, 'a');
+  assert.ok(a.material.color.r > a.material.color.b && b.material.color.b > b.material.color.r);   // each tip glows in its owner's hue
   assert.ok(a.geometry.drawRange.count > 0 && b.geometry.drawRange.count > 0);
   assert.ok(a.geometry.attributes.position.getX(0) < 0);
   assert.ok(b.geometry.attributes.position.getX(0) > 0);
@@ -81,12 +82,12 @@ test('voice combines participants without a silent participant cancelling anothe
 
 test('relay identifies senders, preserves rapid start/end, rejects invalid input and targets displays only', () => {
   let connect;
-  const sent = [];
+  const sent = [], assigned = [];
   const io = { on(event, handler) { connect = handler; }, to(room) { return { emit(event, data) { sent.push({ room, event, data }); } }; } };
   attachRelay(io);
   function client(id) {
     const handlers = new Map();
-    connect({ id, on(event, handler) { handlers.set(event, handler); }, join() {} });
+    connect({ id, on(event, handler) { handlers.set(event, handler); }, join() {}, emit(event, data) { assigned.push({ id, event, data }); } });
     return (event, data) => handlers.get(event)(data);
   }
   const a = client('a'), b = client('b');
@@ -96,6 +97,9 @@ test('relay identifies senders, preserves rapid start/end, rejects invalid input
   assert.equal(sent.length, 3);
   assert.equal(sent[0].data.sourceId, 'a');
   assert.equal(sent[1].data.sourceId, 'b');
+  assert.deepEqual(assigned.map(m => m.event), ['assigned', 'assigned']);
+  assert.notEqual(assigned[0].data.hue, assigned[1].data.hue);
+  assert.equal(sent[0].data.hue, assigned[0].data.hue);
   assert.equal(sent[2].data.type, 'end');
   a('voice', { volume: 10 });
   assert.equal(sent.length, 3);
@@ -106,7 +110,7 @@ test('relay identifies senders, preserves rapid start/end, rejects invalid input
   assert.ok(sent.every(message => message.room === 'displays'));
 });
 
-test('input renders locally, sends connected events once, and never subscribes to others', () => {
+test('input gives local feedback, sends connected events once, and never subscribes to others', () => {
   const elements = new Map();
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
@@ -120,12 +124,12 @@ test('input renders locally, sends connected events once, and never subscribes t
   const subscriptions = [], remote = [], local = [];
   const socket = { connected: true, on(event) { subscriptions.push(event); }, emit(...args) { remote.push(args); } };
   const context = vm.createContext({
-    createExperience: () => ({ canvas: element('canvas'), receive: (...args) => local.push(args), startAudio: () => Promise.resolve() }),
+    createPad: () => ({ canvas: element('canvas'), receive: (...args) => local.push(args), setColor: () => '' }),
     io: () => socket, document: { getElementById: element },
     window: { isSecureContext: false, addEventListener() {} }, performance
   });
   const source = fs.readFileSync(new URL('../client/shared/input.js', import.meta.url), 'utf8')
-    .replace("import { createExperience } from './experience.js';", '');
+    .replace("import { createPad } from './pad.js';", '');
   vm.runInContext(source, context);
   element('start').handlers.click();
   const canvas = element('canvas');
@@ -133,9 +137,9 @@ test('input renders locally, sends connected events once, and never subscribes t
   canvas.handlers.pointerup({ type: 'pointerup', pointerId: 1, clientX: 25, clientY: 35 });
   assert.equal(local.length, 2);
   assert.equal(remote.length, 2);
-  assert.equal(local[0][1].sourceId, 'local');
+  assert.equal(local[0][0], 'draw');
   assert.equal(remote[0][1].sourceId, undefined);
-  assert.deepEqual(subscriptions, ['connect', 'disconnect']);
+  assert.deepEqual(subscriptions, ['connect', 'disconnect', 'assigned']);   // only its own colour, never others' input
   socket.connected = false;
   canvas.handlers.pointerdown({ pointerId: 2, clientX: 40, clientY: 50 });
   assert.equal(local.length, 3);

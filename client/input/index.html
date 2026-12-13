@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>inEX — Your space</title>
   <style>
+    :root { --me: #b8ff1f; }
     html, body { margin: 0; height: 100%; background: #151515; overflow: hidden; overscroll-behavior: none; }
     canvas { display: block; touch-action: none; }
     body { color: #e6e9f2; font-family: system-ui, sans-serif; }
@@ -14,21 +15,21 @@
     #welcome.hidden { display: none; }
     h1 { font-size: 36px; font-weight: 400; letter-spacing: .12em; margin: 0 0 20px; }
     p { font-size: 14px; line-height: 1.9; color: #b6bfd4; }
-    #start { margin: 20px auto; padding: 14px 36px; border: 0; border-radius: 30px; color: #151515; background: #b8ff1f; font: inherit; font-weight: 700; }
+    #chip { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--me); margin-right: 8px; vertical-align: -1px; box-shadow: 0 0 12px var(--me); }
+    #start { margin: 20px auto; padding: 14px 36px; border: 0; border-radius: 30px; color: #151515; background: var(--me); font: inherit; font-weight: 700; }
   </style>
-  <script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js" } }</script>
 </head>
 <body>
-  <button id="clear" aria-label="自分の描いた線と花を消す">描きなおす</button>
+  <button id="clear" aria-label="スクリーンから自分の線を消す">描きなおす</button>
   <div id="status" role="status">接続中…</div>
   <div id="welcome">
     <h1>inEX</h1>
-    <p>指で描く。からだを揺らす。声を重ねる。<br>あなたの動きが、この画面に咲いていく。</p>
+    <p>指で描く。からだを揺らす。声を重ねる。<br>あなたの動きが、スクリーンに咲いていく。</p>
     <button id="start">はじめる</button>
-    <p>マイクと動きのアクセスを許可してください。<br>この画面にはあなたの表現が、共有画面にはみんなの表現が届きます。</p>
+    <p><span id="chip"></span>この色が、スクリーン上のあなたの筆先です。</p>
+    <p>マイクと動きのアクセスを許可したら、<br>スマホではなくスクリーンを見ながら操作してください。</p>
   </div>
   <script src="/socket.io/socket.io.js"></script>
-  <script src="/vendor/tone/Tone.js"></script>
   <script type="module" src="/shared/input.js"></script>
 </body>
 </html>
