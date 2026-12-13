@@ -1,4 +1,4 @@
-export function attachRelay(io) {
+export function attachRelay(io, { canDisplay = () => true, onDisplayJoin = () => {} } = {}) {
 // Each connection gets its own hue. The golden-ratio step keeps neighbouring participants' colours far apart.
 let joined = 0;
 const nextHue = () => Math.round(((joined++ * 0.618034) % 1) * 1000) / 1000;
@@ -18,8 +18,10 @@ io.on('connection', socket => {
   socket.emit('assigned', { hue });
 
   socket.on('join-display', () => {
-    // ローカル開発用。認証なしなので、本番環境では必ず認可を追加すること。
+    // 共有画面になれるのはホストの Mac からの接続だけ(公開モードでは外部の端末を拒否する)。
+    if (!canDisplay(socket)) return;
     socket.join('displays');
+    onDisplayJoin(socket);
     console.log('表示画面参加:', socket.id);
   });
 

@@ -162,3 +162,7 @@ node_modules/
 # macOS
 .DS_Store
 *.key
+
+# 印刷用QR(この Mac 固有の URL を含む)
+print/
+

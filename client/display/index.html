@@ -49,6 +49,12 @@
     .bl { position: absolute; left: 24px; bottom: 30px; color: var(--dim); }
     .bl b { color: var(--ink); font-weight: 400; }
 
+    #join { position: fixed; right: 24px; bottom: 120px; display: none; text-align: center; font: 10px/1.5 var(--mono); color: var(--ink); letter-spacing: .08em; z-index: 5; }
+    #join.ready { display: block; }
+    #join .qr { width: 15vh; height: 15vh; min-width: 120px; min-height: 120px; padding: 8px; background: var(--lime); margin-bottom: 6px; }
+    #join .qr svg { display: block; width: 100%; height: 100%; }
+    #join small { display: block; color: var(--dim); text-transform: none; max-width: 22vh; word-break: break-all; }
+
     #start { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(21,21,21,.92); border: 0; cursor: pointer; z-index: 10;
              font: 700 14px var(--mono); letter-spacing: .2em; color: var(--bg); }
     #start span { background: var(--lime); padding: 14px 22px; }
@@ -74,8 +80,9 @@
     </div>
     <div class="br"><span id="clock">00:00:00</span><br><span id="count">strokes 000</span></div>
     <div class="rule bottom"></div>
-    <div class="bl"><b>Express Yourself. Your Way.</b> — open /input on your phone</div>
+    <div class="bl"><b>Express Yourself. Your Way.</b> — draw · speak · shake</div>
   </div>
+  <div id="join"><div class="qr" id="joinQr"></div>SCAN TO JOIN<small id="joinUrl"></small></div>
   <button id="start"><span>CLICK TO START SOUND</span></button>
 
   <script src="/socket.io/socket.io.js"></script>

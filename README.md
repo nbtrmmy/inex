@@ -1,14 +1,30 @@
 # inex
 An interactive experience for self-expression through drawing, speaking, and shaking.
 
+本番(発表での体験)の準備リストと当日の手順は [docs/event-runbook.md](docs/event-runbook.md) にまとめています。
+
 ## 起動
 
-依存関係を `npm install` でインストールし、`certs/dev-cert.pem` と
-`certs/dev-key.pem` を配置して `npm run dev` を実行します。
-証明書の設定方法は [ローカルHTTPS開発環境の仕様書](local-https-development-spec.md) を参照してください。
+```bash
+npm install
+npm run dev
+```
 
-- PCの共有画面: `https://localhost:3000/display`
-- 同じWi-Fiに接続したスマホ: `https://<MacのIP>:3000/input`
+1. Mac で `http://localhost:3000/display` を開く。
+2. スマホで印刷した QR(固定 URL)を読み取り、「はじめる」をタップするだけで参加できます。
+   スクリーンには QR を出しません。URL が変わる予備トンネルを使うときなど、緊急時は `SHOW_QR=1 npm run dev` でスクリーンにも表示できます。
+
+`npm run dev` はトンネルで正規の HTTPS URL を作ります。スマホは Mac と同じ Wi-Fi でなくてもよく(モバイル回線でも可)、証明書の警告も出ません。
+
+- **Tailscale が起動していれば Tailscale Funnel** を使い、URL は `https://<Mac名>.<tailnet名>.ts.net/input` で**固定**です。
+  初回だけ、Tailscale アプリでログインし、Funnel を許可してください(初回起動時にターミナルへ許可用リンクが出ます)。
+- Tailscale が動いていなければ、予備として Cloudflare の一時トンネル(`cloudflared`)を使います。こちらは URL が起動のたびに変わり、動作保証もありません。
+- `TUNNEL=tailscale` / `TUNNEL=cloudflare` で使う方を明示できます。
+- URL を知っていればインターネットのどこからでも入力できます。共有画面(`/display`)は Mac からしか開けません。
+
+同じ Wi-Fi 内だけで動かす旧方式は `npm run lan`(`certs/` に mkcert の証明書が必要。
+[ローカルHTTPS開発環境の仕様書](local-https-development-spec.md) を参照)。
+IPv6 のみのネットワークでは `HOST=:: npm run lan`。
 
 共有画面はクリックして音を開始します。スマホは「はじめる」をタップし、
 マイクと動きへのアクセスを許可します。その後はモードを選ばず、画面全体で描く・振る・声を出す操作を同時に使えます。
@@ -17,8 +33,6 @@ An interactive experience for self-expression through drawing, speaking, and sha
 スマホはコントローラーです。表現（筆・にじみ・音）は共有画面にだけ出し、スマホには触れた場所の波紋と自分の色だけを表示します。
 接続するとサーバーが端末ごとに色を割り当て、共有画面では描いている間の筆先がその色で光ります（離すと白く乾きます）。
 「描きなおす」は自分の線だけを共有画面から消します。音量は端末ごとに合算し、上限を設けています。
-
-IPv6のみのネットワーク（一部のテザリング）では `HOST=:: npm run dev` で起動すると、スマホから `https://[MacのIPv6アドレス]:3000/input` で接続できます。
 
 入力はリアルタイム配信で、ページ再読み込みや切断中の履歴の再送はしません。
 切断中も手元の描画は使えますが、その間の入力は共有画面に送信されません。

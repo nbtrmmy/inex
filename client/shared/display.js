@@ -22,6 +22,12 @@ const liveEl = document.getElementById('live');
 const socket = io();
 socket.on('connect', () => { statusEl.textContent = 'connected'; liveEl.classList.remove('off'); socket.emit('join-display'); });
 socket.on('disconnect', () => { statusEl.textContent = 'disconnected'; liveEl.classList.add('off'); });
+// スマホの参加用 QR。サーバーがトンネルの URL を決めたら届く
+socket.on('join-info', ({ url, qr }) => {
+  document.getElementById('joinQr').innerHTML = qr;
+  document.getElementById('joinUrl').textContent = url.replace(/^https:\/\//, '');
+  document.getElementById('join').classList.add('ready');
+});
 for (const event of ['voice', 'shake', 'draw', 'draw-clear', 'source-left']) {
   socket.on(event, data => experience.receive(event, data));
 }
