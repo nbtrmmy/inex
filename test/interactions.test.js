@@ -110,6 +110,31 @@ test('relay identifies senders, preserves rapid start/end, rejects invalid input
   assert.ok(sent.every(message => message.room === 'displays'));
 });
 
+test('relay caps remote participants, exempts the host, and forwards only validated fields', () => {
+  let connect;
+  const sent = [], log = [];
+  const io = { on(event, handler) { connect = handler; }, to() { return { emit(event, data) { sent.push({ event, data }); } }; } };
+  attachRelay(io, { canDisplay: socket => socket.local, maxClients: 2 });
+  function client(id, local = false) {
+    const handlers = new Map();
+    connect({ id, local, on(event, handler) { handlers.set(event, handler); }, join() {},
+      emit(event) { log.push({ id, event }); }, disconnect() { log.push({ id, event: 'kicked' }); } });
+    return (event, data) => handlers.get(event)?.(data);
+  }
+  const a = client('a'), b = client('b');
+  client('c');                                   // over the cap
+  assert.deepEqual(log.filter(m => m.id === 'c').map(m => m.event), ['full', 'kicked']);
+  client('host', true);                          // the host Mac is never refused
+  assert.ok(!log.some(m => m.id === 'host' && m.event === 'kicked'));
+  a('disconnect');
+  client('d');                                   // a seat freed up
+  assert.ok(!log.some(m => m.id === 'd' && m.event === 'kicked'));
+  b('draw', { type: 'start', x: 0.5, y: 0.5, junk: '<script>', hue: 99 });
+  const draw = sent.find(m => m.event === 'draw').data;
+  assert.deepEqual(Object.keys(draw).sort(), ['hue', 'sourceId', 'type', 'x', 'y']);
+  assert.notEqual(draw.hue, 99);
+});
+
 test('input gives local feedback, sends connected events once, and never subscribes to others', () => {
   const elements = new Map();
   function element(id) {
@@ -139,7 +164,7 @@ test('input gives local feedback, sends connected events once, and never subscri
   assert.equal(remote.length, 2);
   assert.equal(local[0][0], 'draw');
   assert.equal(remote[0][1].sourceId, undefined);
-  assert.deepEqual(subscriptions, ['connect', 'disconnect', 'assigned']);   // only its own colour, never others' input
+  assert.deepEqual(subscriptions, ['full', 'connect', 'disconnect', 'assigned']);   // only server notices and its own colour, never others' input
   socket.connected = false;
   canvas.handlers.pointerdown({ pointerId: 2, clientX: 40, clientY: 50 });
   assert.equal(local.length, 3);

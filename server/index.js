@@ -5,6 +5,7 @@ import http from 'node:http';
 import net from 'node:net';
 import https from 'node:https';
 import os from 'node:os';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
@@ -15,7 +16,8 @@ import { attachRelay } from './relay.js';
 //   npm run dev  … 公開モード(既定)。トンネルで正規の HTTPS URL を作り、共有画面に QR を表示する。
 //                  スマホは Wi-Fi でもモバイル回線でもよく、証明書の警告も出ない。
 //                  Tailscale が動いていれば Tailscale Funnel(固定 URL)、なければ Cloudflare(毎回変わる URL)。
-//                  TUNNEL=tailscale / TUNNEL=cloudflare で明示もできる。
+//                  TUNNEL=tailscale / TUNNEL=cloudflare で明示もできる。TUNNEL=none はトンネルなし(手元の試験用)。
+//   MAX_CLIENTS=100 … 同時に参加できるスマホの上限(既定 100)。STATS=1 … 5秒ごとに負荷の状況を表示。
 //   npm run lan  … 同じ Wi-Fi 内だけで動かす旧方式。mkcert の証明書が必要。
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mode = process.env.MODE === 'lan' ? 'lan' : 'tunnel';
@@ -71,10 +73,26 @@ async function setJoinUrl(url) {
   console.log('  (共有画面に QR コードも表示されます)\n');
 }
 
-attachRelay(io, {
+const maxClients = Number(process.env.MAX_CLIENTS || 100);
+const relay = attachRelay(io, {
   canDisplay: socket => isLocal(socket.handshake.headers),
   onDisplayJoin: socket => joinInfo && socket.emit('join-info', joinInfo),
+  maxClients,
 });
+
+// STATS=1: 参加人数・転送数・イベントループの遅れ・メモリを5秒ごとに表示(当日の様子見にも使える)
+if (process.env.STATS === '1') {
+  const lag = monitorEventLoopDelay({ resolution: 10 });
+  lag.enable();
+  let lastEvents = 0;
+  setInterval(() => {
+    const perSec = (relay.stats.events - lastEvents) / 5;
+    lastEvents = relay.stats.events;
+    console.log(`[stats] 参加 ${relay.participants.size}/${maxClients} · 接続 ${io.engine.clientsCount} · 転送 ${perSec.toFixed(0)}/秒` +
+      ` · 遅れ p99 ${(lag.percentile(99) / 1e6).toFixed(1)}ms · メモリ ${(process.memoryUsage().rss / 1e6).toFixed(0)}MB · 断った接続 ${relay.stats.refused}`);
+    lag.reset();
+  }, 5000).unref();
+}
 
 const host = mode === 'lan' ? (process.env.HOST || '0.0.0.0') : '127.0.0.1';
 const scheme = mode === 'lan' ? 'https' : 'http';
@@ -115,6 +133,7 @@ function tailscaleRunning() {
 
 function startTunnel() {
   const choice = process.env.TUNNEL;
+  if (choice === 'none') return console.log('トンネルなしで起動しました(この Mac からだけ使えます)。');
   const dnsName = choice === 'cloudflare' ? null : tailscaleRunning();
   if (dnsName) return startFunnel(dnsName);
   if (choice === 'tailscale') {

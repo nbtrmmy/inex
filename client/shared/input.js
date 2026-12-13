@@ -5,10 +5,13 @@ const pad = createPad();
 const socket = io();
 const status = document.getElementById('status');
 const notes = new Set();
-let started = false;
+let started = false, full = false;
 function updateStatus() {
+  if (full) { status.textContent = 'いまは満員です。少し待ってから再読み込みしてください'; return; }
   status.textContent = [socket.connected ? 'スクリーンを見ながら描いてみよう' : '再接続中…', ...notes].join(' · ');
 }
+// 同時参加の上限に達しているとき、サーバーが接続を断る(自動では再接続しない)
+socket.on('full', () => { full = true; updateStatus(); });
 socket.on('connect', updateStatus);
 socket.on('disconnect', updateStatus);
 // サーバーが割り当てた自分の色。スクリーン上の自分の筆先も同じ色で光る

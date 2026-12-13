@@ -7,7 +7,8 @@
     "dev": "node server/index.js",
     "start": "node server/index.js",
     "lan": "MODE=lan node server/index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "load-test": "node scripts/load-test.js"
   },
   "keywords": [],
   "author": "",
@@ -19,5 +20,8 @@
     "socket.io": "^4.8.4",
     "three": "^0.187.0",
     "tone": "^15.1.22"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
   }
 }
