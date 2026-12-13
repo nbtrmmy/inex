@@ -17,7 +17,7 @@ import { attachRelay } from './relay.js';
 //                  スマホは Wi-Fi でもモバイル回線でもよく、証明書の警告も出ない。
 //                  Tailscale が動いていれば Tailscale Funnel(固定 URL)、なければ Cloudflare(毎回変わる URL)。
 //                  TUNNEL=tailscale / TUNNEL=cloudflare で明示もできる。TUNNEL=none はトンネルなし(手元の試験用)。
-//   MAX_CLIENTS=100 … 同時に参加できるスマホの上限(既定 100)。STATS=1 … 5秒ごとに負荷の状況を表示。
+//   MAX_CLIENTS=150 … 同時に参加できるスマホの上限(既定 150)。STATS=1 … 5秒ごとに負荷の状況を表示。
 //   npm run lan  … 同じ Wi-Fi 内だけで動かす旧方式。mkcert の証明書が必要。
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mode = process.env.MODE === 'lan' ? 'lan' : 'tunnel';
@@ -73,7 +73,7 @@ async function setJoinUrl(url) {
   console.log('  (共有画面に QR コードも表示されます)\n');
 }
 
-const maxClients = Number(process.env.MAX_CLIENTS || 100);
+const maxClients = Number(process.env.MAX_CLIENTS || 150);
 const relay = attachRelay(io, {
   canDisplay: socket => isLocal(socket.handshake.headers),
   onDisplayJoin: socket => joinInfo && socket.emit('join-info', joinInfo),

@@ -39,7 +39,7 @@ IPv6 のみのネットワークでは `HOST=:: npm run lan`。
 
 ## 確認
 
-同時参加はスマホ 100 台まで(`MAX_CLIENTS` で変更可。超えた端末には「満員」と表示)。
+同時参加はスマホ 150 台まで(`MAX_CLIENTS` で変更可。超えた端末には「満員」と表示)。
 `npm run load-test` で擬似スマホによる負荷テストができます(手順は [docs/event-runbook.md](docs/event-runbook.md))。
 
 
