@@ -20,7 +20,7 @@ function sceneHarness() {
     THREE: { ...THREE, Scene, WebGLRenderer: Renderer, Clock },
     document: {
       body: { appendChild() {} },
-      createElement: () => ({ getContext: () => ({ beginPath() {}, arc() {}, fill() {} }) })
+      createElement: () => ({ getContext: () => ({ beginPath() {}, arc() {}, fill() {}, fillRect() {}, createRadialGradient: () => ({ addColorStop() {} }), createLinearGradient: () => ({ addColorStop() {} }) }) })
     },
     devicePixelRatio: 1, innerWidth: 500, innerHeight: 1000,
     addEventListener() {}, performance, Math, Float32Array, Uint16Array
@@ -48,13 +48,14 @@ test('simultaneous participants keep separate brush strokes and clear only their
   assert.ok(a.geometry.drawRange.count > 0 && b.geometry.drawRange.count > 0);
   assert.ok(a.geometry.attributes.position.getX(0) < 0);
   assert.ok(b.geometry.attributes.position.getX(0) > 0);
-  const bleedBefore = named(scene, 'bleed-outer')[0].count;
-  assert.ok(bleedBefore >= 2);
+  const residueCount = () => named(scene, 'residue')[0].geometry.drawRange.count;
+  const residueBefore = residueCount();
+  assert.ok(residueBefore >= 2);
 
   e.receive('draw-clear', { sourceId: 'a' });
   assert.deepEqual(named(scene, 'stroke'), [b]);
-  const bleedAfter = named(scene, 'bleed-outer')[0].count;
-  assert.ok(bleedAfter > 0 && bleedAfter < bleedBefore);
+  const residueAfter = residueCount();
+  assert.ok(residueAfter > 0 && residueAfter < residueBefore);
 
   // b keeps drawing after a cleared
   const before = b.geometry.drawRange.count;
