@@ -3,18 +3,23 @@ export function attachRelay(io, { canDisplay = () => true, onDisplayJoin = () =>
 // Each connection gets its own hue. The golden-ratio step keeps neighbouring participants' colours far apart.
 let joined = 0;
 const nextHue = () => Math.round(((joined++ * 0.618034) % 1) * 1000) / 1000;
-const limits = { shake: 100, voice: 100, draw: 12, 'draw-clear': 500 };
+const limits = { shake: 100, voice: 50, draw: 12, 'draw-clear': 500 };
 const valid01 = n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1;
+const WAVE_N = 32;
+const validWave = w => Array.isArray(w) && w.length === WAVE_N && w.every(v => typeof v === 'number' && Number.isFinite(v) && v >= -1 && v <= 1);
+// 声の特徴(高さ・はっきりさ・明るさ・波形)は省略できる。送るなら正しい範囲であること
+const optional = (data, key, check) => data[key] === undefined || check(data[key]);
 const valid = {
   shake: data => data && valid01(data.strength),
-  voice: data => data && valid01(data.volume),
+  voice: data => data && valid01(data.volume) && ['pitch', 'clarity', 'brightness'].every(key => optional(data, key, valid01)) && optional(data, 'wave', validWave),
   draw: data => data && ['start', 'move', 'end'].includes(data.type) && valid01(data.x) && valid01(data.y),
   'draw-clear': data => data == null || (typeof data === 'object' && Object.keys(data).length === 0)
 };
 // 検査した項目だけを転送する(余計な項目はスクリーンへ渡さない)
 const pick = {
   shake: ({ strength }) => ({ strength }),
-  voice: ({ volume }) => ({ volume }),
+  voice: ({ volume, pitch, clarity, brightness, wave }) =>
+    wave === undefined ? { volume } : { volume, pitch, clarity, brightness, wave: [...wave] },
   draw: ({ type, x, y }) => ({ type, x, y }),
   'draw-clear': () => ({})
 };

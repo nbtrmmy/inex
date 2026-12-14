@@ -41,22 +41,7 @@ export function createExperience({ onShake } = {}) {
     bgColor = new THREE.Color(BG);
   const smooth = (k) => k * k * (3 - 2 * k);
 
-  // ---------- Voice: 点でできた球(音量で大きさと色が変わる) ----------
-  // scene の最初の子にしておく(テストがこれを前提にしている)
-  const blob = new THREE.Points(
-    new THREE.IcosahedronGeometry(1, 6),
-    new THREE.PointsMaterial({
-      color: WHITE,
-      size: 1.8 * PR,
-      sizeAttenuation: false,
-      transparent: true,
-      opacity: 0.85,
-    })
-  );
-  blob.name = 'voice';
-  blob.position.set(0, 0.9, -1);
-  scene.add(blob);
-  const voices = new Map(); // 端末ごとの音量。合算して使う
+  // 声の合計(背景の地形と HUD に使う)。息そのものは下の「Voice: 口から出る息」
   let voiceTarget = 0,
     voiceLevel = 0;
 
@@ -1140,6 +1125,259 @@ export function createExperience({ onShake } = {}) {
     } // 誰の線も残っていなければ、星と粒も元に戻す
   }
 
+  // =====================================================================
+  // Voice: 口から出る息(参考: Messa di Voce の Fluid と Pitchpaint)
+  //   口      : その人の彗星の頭。描いていなければ最後に描いた場所。まだ描いていなければ、その人の色で決まる地平線上の位置
+  //   息      : 声を出している間、口から光る気体がビュンと噴き出し、減速しながら煙のように広がって消える
+  //   大きさ  : 大きい声ほど速く、太く、たくさん出る
+  //   高さ    : 音程が上がると流れが左回り、下がると右回りに巻く(Pitchpaint)。高い声ほど細く、軽く昇る
+  //   波形    : 噴き出す流れのふちが、その人の声の波形の形に揺れる(口の近くほどはっきり、遠くで溶ける)
+  //   はっきりさ: 歌う声はなめらかな流れ(層流)、ささやき・息の音は乱れて渦を巻く(乱流)
+  //   明るさ  : 鋭い声ほど明るい。口の近くは白く熱く、広がるほどその人の色になる
+  // =====================================================================
+  const G_MAX = 8000; // 画面上の気体の粒の上限(超えたら古い粒から上書き)
+  const G_RATE = 420; // 1秒あたりに出る粒の数(いちばん大きい声のとき)
+  const G_LIFE = 2.6; // 粒の寿命(秒)
+  const G_SIZE = 0.22; // 出た直後の粒の大きさ(ワールド単位)
+  const G_GROW = 2.2; // 広がる速さ(1秒でこの倍率ぶん大きくなる)
+  const G_GLOW = 0.55; // 明るさ
+  const V_SHOOT = 7; // 口から飛び出す速さ(大きい声ほど速い)。ビュンと出て、すぐにふわっと減速する
+  const V_BRAKE = 4; // 飛び出したあとの減速の強さ(大きいほど早く止まって漂う)
+  const V_WIDTH = 0.45; // 流れの太さ(いちばん大きい声のとき)
+  const V_SWIRL = 1.6; // 乱れの強さ(息の音ほど強い)
+  const V_CURL = 24; // 音程の変化で流れが巻く強さ(1オクターブ ≈ 1回転)
+  const V_RISE = 0.5; // 浮力(暖かい息のように、ゆっくり昇る)
+  const V_HOME_Y = -1.0; // まだ描いていない人の口の高さ(地形の尾根の少し上)
+  const WAVE_N = 32;
+  const singers = new Map(); // 端末ごとの声の状態
+  const lastSpot = new Map(); // 端末ごとの、最後に描いた位置
+
+  // 粒の状態
+  const gx = new Float32Array(G_MAX),
+    gy = new Float32Array(G_MAX),
+    gvx = new Float32Array(G_MAX),
+    gvy = new Float32Array(G_MAX),
+    gAge = new Float32Array(G_MAX).fill(1),
+    gLife = new Float32Array(G_MAX), // 0 = 空き
+    gSize = new Float32Array(G_MAX),
+    gTurn = new Float32Array(G_MAX),
+    gSwirl = new Float32Array(G_MAX),
+    gRise = new Float32Array(G_MAX),
+    gR = new Float32Array(G_MAX),
+    gG = new Float32Array(G_MAX),
+    gB = new Float32Array(G_MAX),
+    gHeat = new Float32Array(G_MAX);
+  let gNext = 0;
+
+  // 描画: やわらかい光の粒を加算で重ねると、濃い所ほど明るい気体に見える。粒は年を取るほど大きく、薄くなる
+  const gasGeo = new THREE.BufferGeometry();
+  const gasPos = new Float32Array(G_MAX * 3),
+    gasCol = new Float32Array(G_MAX * 3),
+    gasSize = new Float32Array(G_MAX);
+  gasGeo.setAttribute('position', new THREE.BufferAttribute(gasPos, 3));
+  gasGeo.setAttribute('color', new THREE.BufferAttribute(gasCol, 3));
+  gasGeo.setAttribute('size', new THREE.BufferAttribute(gasSize, 1));
+  gasGeo.setDrawRange(0, 0);
+  const gasMat = new THREE.ShaderMaterial({
+    uniforms: { pxPerUnit: { value: 1 } },
+    vertexShader: `
+      attribute float size;
+      attribute vec3 color;
+      uniform float pxPerUnit;
+      varying vec3 vColor;
+      void main() {
+        vColor = color;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = min(size * pxPerUnit, 160.0);
+      }`,
+    fragmentShader: `
+      varying vec3 vColor;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0;
+        float a = exp(-d * d * 4.0) * (1.0 - smoothstep(0.85, 1.0, d)); // 中心から外へなだらかに消える
+        gl_FragColor = vec4(vColor * a, 1.0);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const gas = new THREE.Points(gasGeo, gasMat);
+  gas.name = 'voice';
+  gas.frustumCulled = false;
+  gas.position.z = 0.3;
+  scene.add(gas);
+
+  function singerFor(sourceId, hue) {
+    let v = singers.get(sourceId);
+    if (!v) {
+      const color = typeof hue === 'number' ? new THREE.Color().setHSL(hue, 0.9, 0.6) : LIME.clone();
+      const glow = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 })
+      );
+      glow.name = 'voice-mouth';
+      glow.position.z = 0.35;
+      scene.add(glow);
+      v = {
+        hue: typeof hue === 'number' ? hue : 0.24,
+        volume: 0,
+        pitch: 0.5,
+        clarity: 0,
+        brightness: 0.4,
+        wave: new Float32Array(WAVE_N),
+        lastPitch: null,
+        heading: Math.PI / 2, // 息を出す向き(上)
+        turn: 0, // 向きが変わる速さ(粒にも引き継ぐ)
+        acc: 0,
+        phase: 0, // 波形を読む位置(高い声ほど速く進む)
+        color: new THREE.Color(),
+        glow,
+        mouth: new THREE.Vector3(),
+      };
+      singers.set(sourceId, v);
+    }
+    return v;
+  }
+  function removeSinger(sourceId) {
+    const v = singers.get(sourceId);
+    if (!v) return;
+    scene.remove(v.glow);
+    v.glow.material.dispose();
+    singers.delete(sourceId);
+  }
+
+  function hearVoice(sourceId, d) {
+    const v = singerFor(sourceId, d.hue);
+    v.volume = Math.max(v.volume, d.volume);
+    if (!Array.isArray(d.wave)) return; // 大きさだけの入力(古いスマホ・負荷テスト)
+    v.clarity = d.clarity ?? 0;
+    v.brightness = d.brightness ?? 0.4;
+    for (let i = 0; i < WAVE_N; i++) v.wave[i] = d.wave[i];
+    if (v.clarity > 0.5 && typeof d.pitch === 'number') {
+      // Pitchpaint: 上がる音程 → 左回り、下がる音程 → 右回り。オクターブを取り違えた跳びは無視する
+      if (v.lastPitch !== null) {
+        const dp = d.pitch - v.lastPitch;
+        if (Math.abs(dp) < 0.15) {
+          v.heading += dp * V_CURL;
+          v.turn += dp * V_CURL * 4;
+        }
+      }
+      v.lastPitch = d.pitch;
+      v.pitch = d.pitch;
+    } else v.lastPitch = null;
+  }
+
+  function mouthOf(sourceId, v) {
+    const s = active.get(sourceId);
+    if (s) return v.mouth.copy(s.pos);
+    const spot = lastSpot.get(sourceId);
+    if (spot) return v.mouth.copy(spot);
+    return v.mouth.set((v.hue - 0.5) * worldW * 0.85, V_HOME_Y, 0);
+  }
+
+  function waveAt(v, u) {
+    const w = (((u % 1) + 1) % 1) * WAVE_N;
+    const i0 = Math.floor(w) % WAVE_N,
+      i1 = (i0 + 1) % WAVE_N;
+    return v.wave[i0] + (v.wave[i1] - v.wave[i0]) * (w - Math.floor(w));
+  }
+
+  function emitGas(v, dt) {
+    const cos = Math.cos(v.heading),
+      sin = Math.sin(v.heading);
+    const width = (0.08 + v.volume * V_WIDTH) * (1.2 - v.pitch * 0.6);
+    const scatter = (1 - v.clarity) * 0.5; // 息の音ほど、ばらばらの向きに散る
+    v.color.setHSL(v.hue, 0.6 + v.clarity * 0.4, 0.45 + v.brightness * 0.25);
+    v.acc += dt * G_RATE * (0.15 + v.volume * 0.85);
+    while (v.acc >= 1) {
+      v.acc -= 1;
+      const i = gNext;
+      gNext = (gNext + 1) % G_MAX;
+      // 流れのふち: 波形を読み進め、その値だけ横にずらして出す。流れ全体が声の波形の形に揺れる
+      v.phase += 0.012 + v.pitch * 0.05;
+      const side = (waveAt(v, v.phase) * 0.8 + (Math.random() - 0.5) * 0.6) * width;
+      const a = (Math.random() - 0.5) * (0.15 + scatter);
+      const speed = V_SHOOT * (0.5 + v.volume) * (0.75 + Math.random() * 0.5);
+      gx[i] = v.mouth.x - sin * side;
+      gy[i] = v.mouth.y + cos * side;
+      gvx[i] = (cos * Math.cos(a) - sin * Math.sin(a)) * speed;
+      gvy[i] = (sin * Math.cos(a) + cos * Math.sin(a)) * speed;
+      gAge[i] = 0;
+      gLife[i] = G_LIFE * (0.6 + Math.random() * 0.6) * (0.7 + v.volume * 0.5);
+      gSize[i] = G_SIZE * (0.6 + Math.random() * 0.8) * (0.7 + v.volume * 0.8);
+      gTurn[i] = v.turn;
+      gSwirl[i] = 0.25 + (1 - v.clarity) * V_SWIRL;
+      gRise[i] = V_RISE * (0.4 + v.pitch);
+      gR[i] = v.color.r;
+      gG[i] = v.color.g;
+      gB[i] = v.color.b;
+      gHeat[i] = 0.4 + v.brightness * 0.6; // 口の近くの白さ
+    }
+  }
+
+  function updateVoice(dt, t) {
+    voiceTarget = 0;
+    for (const [id, v] of singers) {
+      voiceTarget += v.volume;
+      mouthOf(id, v);
+      if (v.volume > 0.04) emitGas(v, dt);
+      else v.acc = 0;
+      // 口の光: 声の大きさでふくらむ
+      v.glow.position.set(v.mouth.x, v.mouth.y, 0.35);
+      v.glow.scale.setScalar(0.3 + v.volume * 2.2);
+      v.glow.material.opacity = Math.min(1, v.volume * 1.8);
+      // 向きはゆっくり上へ戻り、巻く勢いは落ち着く
+      const back = Math.atan2(Math.sin(Math.PI / 2 - v.heading), Math.cos(Math.PI / 2 - v.heading));
+      v.heading += back * Math.min(1, dt * 0.35);
+      v.turn *= Math.exp(-2 * dt);
+      v.volume *= Math.pow(0.15, dt); // 入力が止まったら自然に静まる
+      if (v.volume < 0.001) v.volume = 0;
+    }
+    voiceTarget = Math.min(1, voiceTarget);
+    voiceLevel += (voiceTarget - voiceLevel) * Math.min(1, dt * 10);
+
+    // 動き: ビュンと出て減速 → 渦に乗って広がり、ゆっくり昇って消える
+    gasMat.uniforms.pxPerUnit.value = (innerHeight * PR) / WORLD_H;
+    let n = 0;
+    for (let i = 0; i < G_MAX; i++) {
+      if (gLife[i] === 0) continue;
+      const age = (gAge[i] += dt);
+      const k = age / gLife[i];
+      if (k >= 1) {
+        gLife[i] = 0;
+        continue;
+      }
+      const drag = Math.exp(-(0.9 + V_BRAKE * Math.exp(-age * 3)) * dt); // 出た直後だけ強くブレーキ
+      const c = Math.cos(gTurn[i] * dt),
+        s = Math.sin(gTurn[i] * dt);
+      const vx = gvx[i] * c - gvy[i] * s;
+      gvy[i] = (gvx[i] * s + gvy[i] * c) * drag + gRise[i] * dt;
+      gvx[i] = vx * drag;
+      gTurn[i] *= Math.exp(-0.8 * dt);
+      // 乱れ: 口の近くはなめらか、遠くへ行くほど渦に乗る
+      curl(gx[i] * 0.9, gy[i] * 0.9, t * 0.6, flow);
+      const swirl = gSwirl[i] * Math.min(1, age * 1.5);
+      gx[i] += (gvx[i] + flow.x * swirl) * dt;
+      gy[i] += (gvy[i] + flow.y * swirl) * dt;
+
+      const grow = 1 + age * G_GROW;
+      const fade = smooth(Math.min(1, age / 0.08)) * Math.pow(1 - k, 1.6) / Math.sqrt(grow); // 広がるほど薄い
+      const heat = gHeat[i] * Math.exp(-age * 5); // 出た直後は白く熱い
+      const b = G_GLOW * fade;
+      gasPos[n * 3] = gx[i];
+      gasPos[n * 3 + 1] = gy[i];
+      gasPos[n * 3 + 2] = 0;
+      gasCol[n * 3] = (gR[i] + (1 - gR[i]) * heat) * b;
+      gasCol[n * 3 + 1] = (gG[i] + (1 - gG[i]) * heat) * b;
+      gasCol[n * 3 + 2] = (gB[i] + (1 - gB[i]) * heat) * b;
+      gasSize[n] = gSize[i] * grow;
+      n++;
+    }
+    gasGeo.setDrawRange(0, n);
+    gasGeo.attributes.position.needsUpdate = true;
+    gasGeo.attributes.color.needsUpdate = true;
+    gasGeo.attributes.size.needsUpdate = true;
+  }
+
   // ---------- Shake: ライムのグリッチバー + 画面の揺れ ----------
   const bars = [];
   const barGeo = new THREE.PlaneGeometry(1, 1);
@@ -1288,7 +1526,7 @@ export function createExperience({ onShake } = {}) {
   function receive(event, d = {}) {
     const sourceId = d.sourceId || 'local';
     if (event === 'voice') {
-      voices.set(sourceId, d.volume);
+      hearVoice(sourceId, d);
       return;
     }
     if (event === 'shake') {
@@ -1299,7 +1537,8 @@ export function createExperience({ onShake } = {}) {
       const s = active.get(sourceId);
       if (s) endStroke(s);
       active.delete(sourceId);
-      voices.delete(sourceId);
+      removeSinger(sourceId);
+      lastSpot.delete(sourceId);
       return;
     }
     if (event === 'draw-clear') {
@@ -1309,6 +1548,7 @@ export function createExperience({ onShake } = {}) {
     if (event !== 'draw') return;
     drawActivity = Math.min(1, drawActivity + 0.12);
     const p = toWorld(d.x, d.y);
+    lastSpot.set(sourceId, p.clone()); // 声の息は、描いていないときもここから出る
     let current = active.get(sourceId);
     if (d.type === 'start') {
       if (current) endStroke(current);
@@ -1339,20 +1579,8 @@ export function createExperience({ onShake } = {}) {
       now = performance.now();
     const sdt = Math.min(Math.max(dt, 1e-4), 1 / 30); // タブ復帰時などの大きな dt で動きが暴れないようにする
 
-    voiceTarget = 0; // 全端末の音量を合算する(上限 1)
-    for (const [id, volume] of voices) {
-      voiceTarget += volume;
-      const next = volume * Math.pow(0.15, dt); // 入力が止まったら自然に静まる
-      if (next < 0.001) voices.delete(id);
-      else voices.set(id, next);
-    }
-    voiceTarget = Math.min(1, voiceTarget);
-    voiceLevel += (voiceTarget - voiceLevel) * Math.min(1, dt * 10);
+    updateVoice(sdt, t);
     updateTerrain(t, voiceLevel);
-    blob.scale.setScalar(0.8 + voiceLevel * 4.5);
-    blob.rotation.x = t * 0.2;
-    blob.rotation.y = t * 0.3;
-    blob.material.color.copy(WHITE).lerp(LIME, Math.min(1, voiceLevel * 2));
 
     for (const s of strokes) updateStroke(s, sdt, now);
     gridBuilt = false; // マス目は、押しのける必要があるフレームだけ作り直す

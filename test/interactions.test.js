@@ -67,18 +67,27 @@ test('simultaneous participants keep separate brush strokes and clear only their
   assert.equal(e.stats().strokes, 2);
 });
 
-test('voice combines participants without a silent participant cancelling another; shake renders', () => {
+test('each voice breathes its own gas from its mouth; silence and leaving stop it; shake renders', () => {
   const { experience: e, scene, tick } = sceneHarness();
-  e.receive('voice', { sourceId: 'a', volume: 0.6 });
-  e.receive('voice', { sourceId: 'b', volume: 0 });
+  const square = Array.from({ length: 32 }, (_, i) => (i % 8 < 4 ? 1 : -1));
+  e.receive('draw', { sourceId: 'a', type: 'start', x: 0.2, y: 0.5, hue: 0 });
+  e.receive('draw', { sourceId: 'a', type: 'end', x: 0.2, y: 0.5 });
+  e.receive('voice', { sourceId: 'a', hue: 0, volume: 0.8, pitch: 0.5, clarity: 0.9, brightness: 0.5, wave: square });
+  e.receive('voice', { sourceId: 'b', volume: 0 });                 // a silent participant adds nothing
+  e.receive('voice', { sourceId: 'c', volume: 0.5 });               // volume-only input still works
   e.receive('shake', { sourceId: 'b', strength: 0.5 });
-  tick();
-  const blob = named(scene, 'voice')[0];
-  assert.ok(blob.scale.x > 3);
+  for (let i = 0; i < 8; i++) tick();
+  const gas = named(scene, 'voice')[0];
+  assert.ok(gas.geometry.drawRange.count > 0);
+  assert.ok(e.stats().voice > 0.5);
   assert.ok(named(scene, 'glitch').length >= 2);
+  // a's breath comes out where a last drew (left side)
+  assert.ok(gas.geometry.attributes.position.getX(0) < 0);
   e.receive('source-left', { sourceId: 'a' });
-  tick();
-  assert.equal(blob.scale.x, 0.8);
+  e.receive('source-left', { sourceId: 'c' });
+  for (let i = 0; i < 250; i++) tick();                              // existing gas fades after its life
+  assert.equal(gas.geometry.drawRange.count, 0);
+  assert.ok(e.stats().voice < 0.01);
 });
 
 test('relay identifies senders, preserves rapid start/end, rejects invalid input and targets displays only', () => {
@@ -103,7 +112,11 @@ test('relay identifies senders, preserves rapid start/end, rejects invalid input
   assert.equal(sent[0].data.hue, assigned[0].data.hue);
   assert.equal(sent[2].data.type, 'end');
   a('voice', { volume: 10 });
+  a('voice', { volume: 0.5, wave: [1, 2] });                          // malformed waveform
   assert.equal(sent.length, 3);
+  a('voice', { volume: 0.5, pitch: 0.4, clarity: 0.9, brightness: 0.3, wave: Array(32).fill(0.5), extra: 'x' });
+  assert.deepEqual(Object.keys(sent.at(-1).data).sort(), ['brightness', 'clarity', 'hue', 'pitch', 'sourceId', 'volume', 'wave']);
+  sent.pop();
   a('draw-clear');
   assert.equal(sent.at(-1).data.sourceId, 'a');
   b('disconnect');
