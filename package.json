@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "node server/index.js",
-    "test": "node --test"
+    "start": "node server/index.js",
+    "lan": "MODE=lan node server/index.js",
+    "test": "node --test",
+    "load-test": "node scripts/load-test.js"
   },
   "keywords": [],
   "author": "",
@@ -13,8 +16,12 @@
   "description": "",
   "dependencies": {
     "express": "^5.3.0",
+    "qrcode": "^1.5.4",
     "socket.io": "^4.8.4",
     "three": "^0.187.0",
     "tone": "^15.1.22"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
   }
 }

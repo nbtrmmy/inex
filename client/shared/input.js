@@ -1,19 +1,28 @@
-import { createExperience } from './experience.js';
+import { createPad } from './pad.js';
 
-const experience = createExperience();
+// スマホはコントローラー。表現はスクリーンにだけ出し、手元には最小限の反応(波紋・自分の色・振動)だけ返す。
+const pad = createPad();
 const socket = io();
 const status = document.getElementById('status');
 const notes = new Set();
-let started = false;
+let started = false, full = false;
 function updateStatus() {
-  status.textContent = [socket.connected ? 'あなたの表現を共有中' : '再接続中 · この画面では操作できます', ...notes].join(' · ');
+  if (full) { status.textContent = 'いまは満員です。少し待ってから再読み込みしてください'; return; }
+  status.textContent = [socket.connected ? 'スクリーンを見ながら描いてみよう' : '再接続中…', ...notes].join(' · ');
 }
+// 同時参加の上限に達しているとき、サーバーが接続を断る(自動では再接続しない)
+socket.on('full', () => { full = true; updateStatus(); });
 socket.on('connect', updateStatus);
 socket.on('disconnect', updateStatus);
+// サーバーが割り当てた自分の色。スクリーン上の自分の筆先も同じ色で光る
+socket.on('assigned', ({ hue }) => {
+  const color = pad.setColor(hue);
+  document.documentElement.style.setProperty('--me', color);
+});
 
 // Local feedback never waits for the network and never receives other participants' input.
 function send(event, data = {}) {
-  experience.receive(event, { ...data, sourceId: 'local' });
+  pad.receive(event, data);
   if (socket.connected) socket.emit(event, data);
 }
 
@@ -86,7 +95,6 @@ document.getElementById('start').addEventListener('click', () => {
   started = true;
   document.getElementById('welcome').classList.add('hidden');
   // Start all three from the same tap; no mode selection is needed afterward.
-  experience.startAudio().catch(() => { notes.add('音の再生を開始できませんでした'); updateStatus(); });
   if (window.isSecureContext) {
     startMotion();
     startMicrophone();
@@ -96,7 +104,7 @@ document.getElementById('start').addEventListener('click', () => {
   updateStatus();
 });
 
-const canvas = experience.canvas;
+const canvas = pad.canvas;
 let pointerId = null, lastDraw = -Infinity, lastPoint = null;
 const point = event => {
   const rect = canvas.getBoundingClientRect();
@@ -110,6 +118,7 @@ canvas.addEventListener('pointerdown', event => {
   pointerId = event.pointerId;
   canvas.setPointerCapture(pointerId);
   lastPoint = point(event); lastDraw = performance.now();
+  if (typeof navigator !== 'undefined') navigator.vibrate?.(8);   // Android のみ(iOS Safari は非対応)
   send('draw', { type: 'start', ...lastPoint });
 });
 canvas.addEventListener('pointermove', event => {

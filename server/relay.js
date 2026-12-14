@@ -1,4 +1,8 @@
-export function attachRelay(io) {
+// maxClients: 同時に参加できるスマホの上限。ホストの Mac からの接続(共有画面・ローカル試験)は数えない。
+export function attachRelay(io, { canDisplay = () => true, onDisplayJoin = () => {}, maxClients = Infinity } = {}) {
+// Each connection gets its own hue. The golden-ratio step keeps neighbouring participants' colours far apart.
+let joined = 0;
+const nextHue = () => Math.round(((joined++ * 0.618034) % 1) * 1000) / 1000;
 const limits = { shake: 100, voice: 100, draw: 12, 'draw-clear': 500 };
 const valid01 = n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1;
 const valid = {
@@ -7,14 +11,37 @@ const valid = {
   draw: data => data && ['start', 'move', 'end'].includes(data.type) && valid01(data.x) && valid01(data.y),
   'draw-clear': data => data == null || (typeof data === 'object' && Object.keys(data).length === 0)
 };
+// 検査した項目だけを転送する(余計な項目はスクリーンへ渡さない)
+const pick = {
+  shake: ({ strength }) => ({ strength }),
+  voice: ({ volume }) => ({ volume }),
+  draw: ({ type, x, y }) => ({ type, x, y }),
+  'draw-clear': () => ({})
+};
+
+const participants = new Set();
+const stats = { events: 0, refused: 0 };
 
 io.on('connection', socket => {
+  const local = canDisplay(socket);
+  if (!local && participants.size >= maxClients) {
+    stats.refused++;
+    socket.emit('full');
+    socket.disconnect(true);
+    console.log('満員のため接続を断りました:', socket.id);
+    return;
+  }
+  if (!local) participants.add(socket.id);
   console.log('接続:', socket.id);
   const last = new Map();
+  const hue = nextHue();
+  socket.emit('assigned', { hue });
 
   socket.on('join-display', () => {
-    // ローカル開発用。認証なしなので、本番環境では必ず認可を追加すること。
+    // 共有画面になれるのはホストの Mac からの接続だけ(公開モードでは外部の端末を拒否する)。
+    if (!canDisplay(socket)) return;
     socket.join('displays');
+    onDisplayJoin(socket);
     console.log('表示画面参加:', socket.id);
   });
 
@@ -25,14 +52,17 @@ io.on('connection', socket => {
       const throttled = eventName !== 'draw' || payload.type === 'move';
       if (throttled && now - (last.get(eventName) ?? -Infinity) < limits[eventName]) return;
       last.set(eventName, now);
-      io.to('displays').emit(eventName, { ...payload, sourceId: socket.id });
+      stats.events++;
+      io.to('displays').emit(eventName, { ...pick[eventName](payload ?? {}), sourceId: socket.id, hue });
     });
   }
 
   socket.on('disconnect', () => {
+    participants.delete(socket.id);
     io.to('displays').emit('source-left', { sourceId: socket.id });
     console.log('切断:', socket.id);
   });
 });
 
+return { stats, participants };
 }
