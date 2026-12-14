@@ -22,6 +22,8 @@
     #join .qr svg { display: block; width: 100%; height: 100%; }
 
     /* 音が始まる前は画面を暗くしておく。始まると明るくなる(文字なし) */
+    /* 周辺を落として、中央に視線を集める */
+    #vignette { position: fixed; inset: 0; background: radial-gradient(ellipse at 50% 55%, transparent 45%, rgba(0, 0, 0, .55) 100%); pointer-events: none; z-index: 4; }
     #dim { position: fixed; inset: 0; background: rgba(0, 0, 0, .78); pointer-events: none; z-index: 10; transition: opacity 1.2s ease; }
     #dim.off { opacity: 0; }
   </style>
@@ -30,6 +32,7 @@
   </script>
 </head>
 <body>
+  <div id="vignette"></div>
   <div id="dim"></div>
   <div id="join"><div class="qr" id="joinQr"></div></div>
 

@@ -35,11 +35,33 @@ export function createExperience({ onShake } = {}) {
   resize();
 
   // 入力は 0..1 の座標。ワールド座標に変換する
-  const toWorld = (x, y) => new THREE.Vector3((x - 0.5) * worldW, (0.5 - y) * WORLD_H, 0);
-  const tmpA = new THREE.Color(),
+  // 入力は「地面を見下ろした」パースに変換する: 画面の下 = 手前(広く大きい)、上 = 奥(中央へ細く詰まり、水平線に近づく)
+  const HORIZON_Y = 5; // 水平線の高さ(ワールド座標)。奥へ行くほどここへ近づく
+  const PERSP_K = 12; // パースの強さ(大きいほど奥が強く詰まる)
+  const PERSP_X = 2.4; // 奥で横幅がどれだけ詰まるか(奥の端で 1/(1+この値))
+  const NEAR_Y = -3.5; // 手前の端(iPhone の一番下が着く高さ。画面の下端 -5 より上にして、地形の手前の列を前に残す)
+  const FAR_Y = HORIZON_Y - (HORIZON_Y - NEAR_Y) / (1 + PERSP_K); // 奥の端(iPhone の一番上が行く所)
+  const toWorld = (x, y) => {
+    const t = 1 - y; // 0 = 手前(iPhone の下) → 1 = 奥(iPhone の上)
+    const wy = HORIZON_Y - (HORIZON_Y - NEAR_Y) / (1 + PERSP_K * t);
+    return new THREE.Vector3((x - 0.5) * worldW / (1 + PERSP_X * t), wy, 0);
+  };
+  const tmpC = new THREE.Color(),
+    tmpA = new THREE.Color(),
     tmpB = new THREE.Color(),
     bgColor = new THREE.Color(BG);
   const smooth = (k) => k * k * (3 - 2 * k);
+
+  // ---------- 奥行き: 画面の下 = 手前、上 = 奥 ----------
+  // iPhone の下側に描くと画面の手前に、上側に描くと奥に出る。手前ほど大きく明るく、奥ほど小さく暗い。
+  // z は地形の行と同じ式なので、奥の線は地形のドットの向こうに回り込み、手前の線はドットの前に出る
+  const DEPTH_SIZE = [0.13, 2.2]; // 大きさの倍率(奥, 手前)
+  const DEPTH_LIGHT = [0.12, 0.95]; // 明るさの倍率(奥, 手前)
+  const clamp01 = (k) => Math.min(1, Math.max(0, k));
+  const nearAt = (y) => clamp01((FAR_Y - y) / (FAR_Y - NEAR_Y)); // 1 = 手前(画面の下), 0 = 奥(画面の上)
+  const sizeAt = (y) => DEPTH_SIZE[0] + nearAt(y) * (DEPTH_SIZE[1] - DEPTH_SIZE[0]);
+  const lightAt = (y) => DEPTH_LIGHT[0] + nearAt(y) * (DEPTH_LIGHT[1] - DEPTH_LIGHT[0]);
+  const zAt = (y) => -2.9 - Math.pow(clamp01((y + WORLD_H / 2 - 0.25) / (WORLD_H * 0.42)), 1 / 0.85);
 
   // 声の合計(背景の地形と HUD に使う)。息そのものは下の「Voice: 口から出る息」
   let voiceTarget = 0,
@@ -87,9 +109,18 @@ export function createExperience({ onShake } = {}) {
         tPos[i] = (u - 0.5) * worldW * 1.04;
         tPos[i + 1] = baseY + (1 - Math.abs(h)) * amp; // 1-|h| で尾根のような形になる
         tPos[i + 2] = -3 - depth;
+        // 尾根は明るく谷は暗く、奥と左右の端は闇に溶ける。声が大きいと尾根の先がライムを帯びる
+        const crest = 1 - Math.abs(h); // 0..1(1 = 尾根の頂)
+        const edge = Math.min(1, Math.min(u, 1 - u) * 6); // 左右の端 1/6 で消える
+        let b = (0.18 + crest * crest * 0.82) * (1 - depth * 0.7) * (0.35 + edge * 0.65);
+        const lime = Math.max(0, crest - 0.7) * Math.min(1, boost * 1.5) * 1.6;
+        tCol[i] = b * (1 - lime * 0.35);
+        tCol[i + 1] = b;
+        tCol[i + 2] = b * (1 - lime * 0.85);
       }
     }
     terrainGeo.attributes.position.needsUpdate = true;
+    terrainGeo.attributes.color.needsUpdate = true;
   }
 
   // =====================================================================
@@ -234,7 +265,7 @@ export function createExperience({ onShake } = {}) {
     tail.setColorAt(0, WHITE); // 玉ごとの明るさを持たせる(後から作るとシェーダーに反映されないため最初に用意)
     tail.count = 0;
     tail.name = 'tail';
-    tail.position.z = 0.15;
+    tail.position.z = 0;
     tail.frustumCulled = false;
     // 彗星の頭(comet-fire の写真): 光の塊。外側の光(その人の色を少し) + 白い光 + 真っ白な芯を重ねる
     const marker = new THREE.Group();
@@ -255,7 +286,7 @@ export function createExperience({ onShake } = {}) {
     const disc = glow(WHITE.clone().lerp(color, 0.2).multiplyScalar(0.5));
     disc.material.map = discTex;
     disc.scale.setScalar(TAIL_W * 2); // 中の光の円。尾の付け根と同じ太さにして、境目を出さない
-    disc.position.z = -0.05;
+    disc.position.z = 0;
     body.scale.setScalar(HEAD_R * 3);
     core.scale.setScalar(HEAD_R * 2);
     // 頭の進む先にだけ見える、粒の半円。画面に煙がまだ無くても見えるように自分で持つ(煙を押しのけた粒はこれに重なる)
@@ -306,6 +337,7 @@ export function createExperience({ onShake } = {}) {
       ended: 0,
       speed: 0,
       w: LINE_W,
+      size: 1, // 奥行きによる大きさの倍率
       b: 1, // いまの線の明るさ(速さで変わる)
       tailLen: TAIL_MIN,
       resAcc: 0,
@@ -434,7 +466,9 @@ export function createExperience({ onShake } = {}) {
     }
 
     if (s.marker) {
-      s.marker.position.set(s.pos.x, s.pos.y, 0.5);
+      s.size = sizeAt(s.pos.y);
+      s.marker.position.set(s.pos.x, s.pos.y, zAt(s.pos.y));
+      s.marker.scale.setScalar(s.size);
       const flicker = 0.95 + Math.random() * 0.1; // 光がわずかにゆらぐ
       s.halo.scale.setScalar((HEAD_R * 4.5 + Math.min(1.2, s.speed * 0.04)) * flicker); // 速いほど外側の光が広がる(尾より張り出さない程度)
       s.body.scale.setScalar(HEAD_R * 3 * flicker);
@@ -470,7 +504,7 @@ export function createExperience({ onShake } = {}) {
         for (const side of [-1, 1]) {
           for (let j = 0; j < n; j++) {
             const a = s.heading + side * (Math.PI * 0.5 + (Math.random() - 0.5) * 0.25);
-            const r = AVOID_R * (1 + Math.random() * Math.random() * 0.15);
+            const r = AVOID_R * s.size * (1 + Math.random() * Math.random() * 0.15);
             spawnParticle(
               s.pos.x + Math.cos(a) * r,
               s.pos.y + Math.sin(a) * r,
@@ -483,7 +517,7 @@ export function createExperience({ onShake } = {}) {
         }
       }
       s.marker.children.forEach((m) => {
-        m.material.opacity = s.swell;
+        m.material.opacity = s.swell * lightAt(s.pos.y);
       });
       if (!s.active && s.swell === 0) dropMarker(s);
     }
@@ -556,9 +590,10 @@ export function createExperience({ onShake } = {}) {
         const k = seg > 0 ? (next - dist) / seg : 0;
         const rest = 1 - next / s.tailLen; // 頭 = 1 → 尾の先 = 0
         if (rest <= 0) break;
-        const w = Math.max(0.03, s.swell * TAIL_W * rest);
-        const bright = s.swell * Math.pow(rest, 1.3) * (0.85 + Math.random() * 0.15); // わずかなちらつき
-        ps.set(ax + (bx - ax) * k, ay + (by - ay) * k, 0);
+        const py = ay + (by - ay) * k;
+        const w = Math.max(0.03, s.swell * TAIL_W * rest * sizeAt(py));
+        const bright = s.swell * Math.pow(rest, 1.3) * (0.85 + Math.random() * 0.15) * lightAt(py); // わずかなちらつき
+        ps.set(ax + (bx - ax) * k, py, zAt(py));
         sc.set(w * 2.2, w * 2.2, 1);
         s.tail.setMatrixAt(count, m4.compose(ps, q4, sc));
         // 玉は重なるほど明るくなるので、重なる数(太さ / 間隔)で割って明るさをそろえる
@@ -619,7 +654,7 @@ export function createExperience({ onShake } = {}) {
     pNext = (pNext + 1) % P_MAX;
     pPos[i * 3] = x;
     pPos[i * 3 + 1] = y;
-    pPos[i * 3 + 2] = 0;
+    pPos[i * 3 + 2] = zAt(y);
     pVel[i * 2] = vx;
     pVel[i * 2 + 1] = vy;
     pAge[i] = 0;
@@ -669,8 +704,9 @@ export function createExperience({ onShake } = {}) {
       pVel[i * 2 + 1] = pVel[i * 2 + 1] * drag + WIND_Y * dt;
       pPos[i * 3] += pVel[i * 2] * dt;
       pPos[i * 3 + 1] += pVel[i * 2 + 1] * dt;
+      pPos[i * 3 + 2] = zAt(pPos[i * 3 + 1]);
       const life = Math.max(0, 1 - pAge[i] / pLife[i]);
-      tmpB.copy(pTint[i] ? LIME : WHITE).multiplyScalar(life * life * 0.85); // 加算合成なので、暗くするほど消える
+      tmpB.copy(pTint[i] ? LIME : WHITE).multiplyScalar(life * life * 0.85 * lightAt(pPos[i * 3 + 1])); // 加算合成なので、暗くするほど消える
       pCol[i * 3] = tmpB.r;
       pCol[i * 3 + 1] = tmpB.g;
       pCol[i * 3 + 2] = tmpB.b;
@@ -708,7 +744,7 @@ export function createExperience({ onShake } = {}) {
   );
   residue.name = 'residue';
   residue.frustumCulled = false;
-  residue.position.z = 0.05;
+  residue.position.z = 0;
   scene.add(residue);
   const resRecs = []; // 番号 i の粒(端末ごとに消すため記録する)
   let settling = []; // まだ動いている途中の粒
@@ -723,12 +759,13 @@ export function createExperience({ onShake } = {}) {
     // k: 0 = 湧いた直後(明るい) → 1 = 落ち着いた
     rPos[i * 3] = r.x;
     rPos[i * 3 + 1] = r.y;
-    rPos[i * 3 + 2] = 0;
+    rPos[i * 3 + 2] = zAt(r.y);
     if (r.lime) tmpA.copy(LIME).lerp(RES_LIME, smooth(k));
     else tmpA.copy(r.tint).lerp(tmpB.setScalar(r.base), smooth(k));
-    rCol[i * 3] = tmpA.r;
-    rCol[i * 3 + 1] = tmpA.g;
-    rCol[i * 3 + 2] = tmpA.b;
+    const light = lightAt(r.y);
+    rCol[i * 3] = tmpA.r * light;
+    rCol[i * 3 + 1] = tmpA.g * light;
+    rCol[i * 3 + 2] = tmpA.b * light;
     dirtyChunks[i >> CHUNK_BITS] = 1;
     anyDirty = true;
   }
@@ -782,7 +819,7 @@ export function createExperience({ onShake } = {}) {
       len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len,
       ny = dx / len;
-    const spread = SMOKE_SPREAD * (0.6 + slow * 0.7);
+    const spread = SMOKE_SPREAD * (0.6 + slow * 0.7) * sizeAt((y0 + y1) / 2);
     const tint = WHITE.clone().lerp(s.color, 0.3);
     for (let j = 0; j < n; j++) {
       const k = Math.random();
@@ -876,7 +913,7 @@ export function createExperience({ onShake } = {}) {
     let pushed = 0;
     const hx = s.pos.x,
       hy = s.pos.y,
-      R = AVOID_R,
+      R = AVOID_R * s.size,
       R2 = R * R;
     const cx0 = Math.max(0, Math.floor((hx - R + worldW / 2) / GRID) + 1),
       cx1 = Math.min(gridW - 1, Math.floor((hx + R + worldW / 2) / GRID) + 1);
@@ -933,10 +970,11 @@ export function createExperience({ onShake } = {}) {
     ps = new THREE.Vector3();
 
   function setDrop(i, d) {
-    ps.set(d.x, d.y, 0.12);
-    sc.set(d.w, d.h, 1);
+    const k = sizeAt(d.y);
+    ps.set(d.x, d.y, zAt(d.y));
+    sc.set(d.w * k, d.h * k, 1);
     drops.setMatrixAt(i, m4.compose(ps, q4, sc));
-    drops.setColorAt(i, d.lime ? LIME : WHITE);
+    drops.setColorAt(i, tmpC.copy(d.lime ? LIME : WHITE).multiplyScalar(lightAt(d.y)));
   }
   function burst(s, speed) {
     soundTick(s.pos.y / WORLD_H + 0.5);
@@ -1032,11 +1070,11 @@ export function createExperience({ onShake } = {}) {
     for (let i = 0; i < D_N; i++) {
       dPos[i * 3] = (Math.random() - 0.5) * worldW;
       dPos[i * 3 + 1] = (Math.random() - 0.5) * WORLD_H;
-      dPos[i * 3 + 2] = -2;
+      dPos[i * 3 + 2] = -6; // 地形・描いたものより奥
       dVel[i * 2] = dVel[i * 2 + 1] = 0;
       dEnergy[i] = dTouched[i] = 0;
       const r = Math.random();
-      dBase[i] = 0.1 + r * r * 0.4; // ほとんどは暗く、たまに明るい星
+      dBase[i] = 0.04 + r * r * r * 0.5; // ほとんどはごく暗く、たまに明るい星
       dPhase[i] = Math.random() * 100;
     }
   }
@@ -1204,7 +1242,7 @@ export function createExperience({ onShake } = {}) {
   const gas = new THREE.Points(gasGeo, gasMat);
   gas.name = 'voice';
   gas.frustumCulled = false;
-  gas.position.z = 0.3;
+  gas.position.z = 0;
   scene.add(gas);
 
   function singerFor(sourceId, hue) {
@@ -1215,7 +1253,6 @@ export function createExperience({ onShake } = {}) {
         new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 })
       );
       glow.name = 'voice-mouth';
-      glow.position.z = 0.35;
       scene.add(glow);
       v = {
         hue: typeof hue === 'number' ? hue : 0.24,
@@ -1303,7 +1340,7 @@ export function createExperience({ onShake } = {}) {
       gvy[i] = (sin * Math.cos(a) + cos * Math.sin(a)) * speed;
       gAge[i] = 0;
       gLife[i] = G_LIFE * (0.6 + Math.random() * 0.6) * (0.7 + v.volume * 0.5);
-      gSize[i] = G_SIZE * (0.6 + Math.random() * 0.8) * (0.7 + v.volume * 0.8);
+      gSize[i] = G_SIZE * (0.6 + Math.random() * 0.8) * (0.7 + v.volume * 0.8) * sizeAt(v.mouth.y);
       gTurn[i] = v.turn;
       gSwirl[i] = 0.25 + (1 - v.clarity) * V_SWIRL;
       gRise[i] = V_RISE * (0.4 + v.pitch);
@@ -1322,9 +1359,9 @@ export function createExperience({ onShake } = {}) {
       if (v.volume > 0.04) emitGas(v, dt);
       else v.acc = 0;
       // 口の光: 声の大きさでふくらむ
-      v.glow.position.set(v.mouth.x, v.mouth.y, 0.35);
-      v.glow.scale.setScalar(0.3 + v.volume * 2.2);
-      v.glow.material.opacity = Math.min(1, v.volume * 1.8);
+      v.glow.position.set(v.mouth.x, v.mouth.y, zAt(v.mouth.y));
+      v.glow.scale.setScalar((0.3 + v.volume * 2.2) * sizeAt(v.mouth.y));
+      v.glow.material.opacity = Math.min(1, v.volume * 1.8) * lightAt(v.mouth.y);
       // 向きはゆっくり上へ戻り、巻く勢いは落ち着く
       const back = Math.atan2(Math.sin(Math.PI / 2 - v.heading), Math.cos(Math.PI / 2 - v.heading));
       v.heading += back * Math.min(1, dt * 0.35);
@@ -1362,10 +1399,10 @@ export function createExperience({ onShake } = {}) {
       const grow = 1 + age * G_GROW;
       const fade = smooth(Math.min(1, age / 0.08)) * Math.pow(1 - k, 1.6) / Math.sqrt(grow); // 広がるほど薄い
       const heat = gHeat[i] * Math.exp(-age * 5); // 出た直後は白く熱い
-      const b = G_GLOW * fade;
+      const b = G_GLOW * fade * lightAt(gy[i]);
       gasPos[n * 3] = gx[i];
       gasPos[n * 3 + 1] = gy[i];
-      gasPos[n * 3 + 2] = 0;
+      gasPos[n * 3 + 2] = zAt(gy[i]);
       gasCol[n * 3] = (gR[i] + (1 - gR[i]) * heat) * b;
       gasCol[n * 3 + 1] = (gG[i] + (1 - gG[i]) * heat) * b;
       gasCol[n * 3 + 2] = (gB[i] + (1 - gB[i]) * heat) * b;
