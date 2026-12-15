@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { createBall } from './ball.js';
+import { createFluidField, createWake } from './fluid-field.js';
 
 // 共有画面とスマホの両方で使う描画と音。
 // receive(event, data) に入力を渡す。data.sourceId で端末を区別する(スマホ自身は 'local')。
@@ -19,6 +21,15 @@ export function createExperience({ onShake } = {}) {
   scene.background = new THREE.Color(BG);
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
   let worldW = WORLD_H;
+  // 画面の脈動(みんなの操作の勢いで、画面全体が呼吸する。特定の人は追わない)
+  const ZOOM_BASE = 1.08; // 常に少し寄っておく(揺れて端が見えないように)
+  const ZOOM_PUSH = 0.2; // みんなが勢いよく動くと、さらに寄る
+  const PULSE_GAIN = 0.25; // 勢いの合計がどれだけ早く最大に近づくか(大きいほど少人数でも効く)
+  const PULSE_W = 4; // 脈動の速さ
+  const PULSE_ZETA = 0.35; // 上がるときの弾み(小さいほど行き過ぎて揺り戻す)
+  const SWAY = 0.28; // 脈動が強いときのゆるい揺れ(ワールド単位)
+  const ROLL = 0.014; // 脈動が強いときのわずかな傾き(ラジアン)
+  const cam = { e: 0, ev: 0 };
 
   function resize() {
     const w = innerWidth,
@@ -66,62 +77,6 @@ export function createExperience({ onShake } = {}) {
   // 声の合計(背景の地形と HUD に使う)。息そのものは下の「Voice: 口から出る息」
   let voiceTarget = 0,
     voiceLevel = 0;
-
-  // ---------- 点群の地形(背景。声で盛り上がる) ----------
-  const T_ROWS = 46,
-    T_COLS = 180;
-  const terrainGeo = new THREE.BufferGeometry();
-  const tPos = new Float32Array(T_ROWS * T_COLS * 3);
-  const tCol = new Float32Array(T_ROWS * T_COLS * 3);
-  for (let r = 0; r < T_ROWS; r++) {
-    const depth = r / (T_ROWS - 1); // 0 = 手前(下), 1 = 奥(上)
-    const b = 0.9 - depth * 0.65;
-    for (let c = 0; c < T_COLS; c++) {
-      const i = (r * T_COLS + c) * 3;
-      tCol[i] = tCol[i + 1] = tCol[i + 2] = b;
-    }
-  }
-  terrainGeo.setAttribute('position', new THREE.BufferAttribute(tPos, 3));
-  terrainGeo.setAttribute('color', new THREE.BufferAttribute(tCol, 3));
-  const terrain = new THREE.Points(
-    terrainGeo,
-    new THREE.PointsMaterial({
-      size: 1.6 * PR,
-      sizeAttenuation: false,
-      vertexColors: true,
-    })
-  );
-  terrain.frustumCulled = false;
-  scene.add(terrain);
-
-  function updateTerrain(t, boost) {
-    for (let r = 0; r < T_ROWS; r++) {
-      const depth = r / (T_ROWS - 1);
-      const baseY = -WORLD_H / 2 + 0.25 + Math.pow(depth, 0.85) * WORLD_H * 0.42;
-      const amp = (0.35 + boost * 1.8) * (1 - depth * 0.5);
-      for (let c = 0; c < T_COLS; c++) {
-        const u = c / (T_COLS - 1);
-        const h =
-          Math.sin(u * 7.1 + depth * 3.0 + t * 0.35) * 0.5 +
-          Math.sin(u * 13.3 - depth * 5.2 + t * 0.23) * 0.3 +
-          Math.sin(u * 23.0 + depth * 9.0 - t * 0.5) * 0.2;
-        const i = (r * T_COLS + c) * 3;
-        tPos[i] = (u - 0.5) * worldW * 1.04;
-        tPos[i + 1] = baseY + (1 - Math.abs(h)) * amp; // 1-|h| で尾根のような形になる
-        tPos[i + 2] = -3 - depth;
-        // 尾根は明るく谷は暗く、奥と左右の端は闇に溶ける。声が大きいと尾根の先がライムを帯びる
-        const crest = 1 - Math.abs(h); // 0..1(1 = 尾根の頂)
-        const edge = Math.min(1, Math.min(u, 1 - u) * 6); // 左右の端 1/6 で消える
-        let b = (0.18 + crest * crest * 0.82) * (1 - depth * 0.7) * (0.35 + edge * 0.65);
-        const lime = Math.max(0, crest - 0.7) * Math.min(1, boost * 1.5) * 1.6;
-        tCol[i] = b * (1 - lime * 0.35);
-        tCol[i + 1] = b;
-        tCol[i + 2] = b * (1 - lime * 0.85);
-      }
-    }
-    terrainGeo.attributes.position.needsUpdate = true;
-    terrainGeo.attributes.color.needsUpdate = true;
-  }
 
   // =====================================================================
   // Drawing: 彗星(見た目のルールは development のリファレンス: 黒〜グレーの点 + ライムの差し色)
@@ -313,7 +268,12 @@ export function createExperience({ onShake } = {}) {
       ph: Math.random() * Math.PI * 2,
       sp: 0.8 + Math.random() * 1.2, // ゆれる速さ
     }));
-    marker.add(halo, disc, body, core, ring);
+    // 3D の球(粒 + 毛)。芯の光は弱めて、球の陰影が見えるようにする
+    const ball = createBall({ color, dotTex, PR, radius: HEAD_R * 1.5 });
+    core.material.color.multiplyScalar(0.12);
+    body.material.color.multiplyScalar(0.18);
+    disc.material.color.multiplyScalar(0.2);
+    marker.add(halo, disc, body, core, ring, ball.points, ball.lines, ball.wire);
     marker.position.set(p.x, p.y, 0.5);
     scene.add(mesh, tail, marker);
     const s = {
@@ -326,6 +286,8 @@ export function createExperience({ onShake } = {}) {
       body,
       core,
       ring,
+      ball,
+      hue: typeof hue === 'number' ? hue : 0.24,
       heading: 0,
       pos: p.clone(),
       vel: new THREE.Vector3(),
@@ -387,6 +349,7 @@ export function createExperience({ onShake } = {}) {
     scene.remove(s.marker);
     s.marker.children.forEach((m) => m.material.dispose());
     s.ring.geometry.dispose();
+    s.ball.dispose();
     s.marker = null;
   }
   function removeStroke(s) {
@@ -440,7 +403,6 @@ export function createExperience({ onShake } = {}) {
           spawnSmoke(s, last.x, last.y, s.pos.x, s.pos.y, n, slow, now);
         }
       }
-      pushDust(s, speed, dt);
       if (s.speed > FAST && now - s.lastBurst > 160) {
         s.lastBurst = now;
         burst(s, speed);
@@ -479,6 +441,7 @@ export function createExperience({ onShake } = {}) {
         da = Math.atan2(Math.sin(da), Math.cos(da));
         s.heading += da * Math.min(1, dt * 10);
       }
+      s.ball.update(dt, now * 0.001, s.vel.x, s.vel.y, s.speed, Math.min(1, s.speed / FAST), s.size);
       s.ring.rotation.z = s.heading;
       const rp = s.ring.geometry.attributes.position.array,
         rc = s.ring.geometry.attributes.color.array,
@@ -731,17 +694,30 @@ export function createExperience({ onShake } = {}) {
   rGeo.setAttribute('position', new THREE.BufferAttribute(rPos, 3));
   rGeo.setAttribute('color', new THREE.BufferAttribute(rCol, 3));
   rGeo.setDrawRange(0, 0);
-  const residue = new THREE.Points(
-    rGeo,
-    new THREE.PointsMaterial({
-      size: 1.4 * PR,
-      sizeAttenuation: false,
-      vertexColors: true,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
-  );
+  // 奥行き: 粒ごとに「手前 / 奥」の値(-1..1)を持たせ、シェーダーで 3 つに効かせる
+  //  1. 大きさ: 手前の粒は大きく、奥の粒は小さい   2. 明るさ: 手前は明るく、奥は暗い
+  //  3. 視差: 視点をゆっくり揺らすと、手前の粒ほど大きく動く(奥行きがいちばん伝わる)
+  const rDepth = new Float32Array(RES_MAX);
+  for (let i = 0; i < RES_MAX; i++) rDepth[i] = (Math.random() + Math.random() - 1) * 1.15; // 中央(= 球の面)に多く、両端は少なめ
+  rGeo.setAttribute('aDepth', new THREE.BufferAttribute(rDepth, 1));
+  const resUniforms = { uPar: { value: new THREE.Vector2() } };
+  const resMat = new THREE.PointsMaterial({
+    size: 1.4 * PR,
+    sizeAttenuation: false,
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  resMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uPar = resUniforms.uPar;
+    sh.vertexShader = sh.vertexShader
+      .replace('uniform float size;', 'uniform float size;\nattribute float aDepth;\nuniform vec2 uPar;')
+      .replace('#include <color_vertex>', '#include <color_vertex>\n\tvColor.rgb *= 1.0 + aDepth * 0.45;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\ttransformed.xy += aDepth * uPar;')
+      .replace('gl_PointSize = size;', 'gl_PointSize = size * (1.0 + aDepth * 0.7);');
+  };
+  const residue = new THREE.Points(rGeo, resMat);
   residue.name = 'residue';
   residue.frustumCulled = false;
   residue.position.z = 0;
@@ -837,6 +813,8 @@ export function createExperience({ onShake } = {}) {
     }
   }
   function updateResidue(now, dt, t) {
+    // 視点の揺れ(ゆっくり円を描く)。手前の粒ほど大きくずれて見える
+    resUniforms.uPar.value.set(Math.sin(t * 0.37) * 0.32, Math.cos(t * 0.29) * 0.18);
     const drag = Math.exp(-1.3 * dt);
     let w = 0;
     for (let i = 0; i < settling.length; i++) {
@@ -1043,85 +1021,12 @@ export function createExperience({ onShake } = {}) {
     }
   }
 
-  // --- 背景の星(全員で共有する。彗星が近くを通ると押し流され、光る) ---
-  const D_N = 3500;
-  const dGeo = new THREE.BufferGeometry();
-  const dPos = new Float32Array(D_N * 3),
-    dCol = new Float32Array(D_N * 3);
-  const dVel = new Float32Array(D_N * 2),
-    dEnergy = new Float32Array(D_N),
-    dTouched = new Float32Array(D_N);
-  const dBase = new Float32Array(D_N),
-    dPhase = new Float32Array(D_N);
-  dGeo.setAttribute('position', new THREE.BufferAttribute(dPos, 3));
-  dGeo.setAttribute('color', new THREE.BufferAttribute(dCol, 3));
-  const dust = new THREE.Points(
-    dGeo,
-    new THREE.PointsMaterial({
-      size: 1.8 * PR,
-      sizeAttenuation: false,
-      vertexColors: true,
-    })
-  );
-  dust.frustumCulled = false;
-  scene.add(dust);
-
-  function scatterDust() {
-    for (let i = 0; i < D_N; i++) {
-      dPos[i * 3] = (Math.random() - 0.5) * worldW;
-      dPos[i * 3 + 1] = (Math.random() - 0.5) * WORLD_H;
-      dPos[i * 3 + 2] = -6; // 地形・描いたものより奥
-      dVel[i * 2] = dVel[i * 2 + 1] = 0;
-      dEnergy[i] = dTouched[i] = 0;
-      const r = Math.random();
-      dBase[i] = 0.04 + r * r * r * 0.5; // ほとんどはごく暗く、たまに明るい星
-      dPhase[i] = Math.random() * 100;
-    }
-  }
-  scatterDust();
-
-  function pushDust(s, speed, dt) {
-    if (speed < 0.5) return;
-    const R = 0.4 + Math.min(1, speed / FAST) * 0.8,
-      R2 = R * R; // 速いほど広く押し流す
-    for (let i = 0; i < D_N; i++) {
-      const dx = dPos[i * 3] - s.pos.x,
-        dy = dPos[i * 3 + 1] - s.pos.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 > R2) continue;
-      const d = Math.sqrt(d2) || 1e-4;
-      let f = 1 - d / R;
-      f *= f;
-      const k = Math.min(1, dt * 10) * f;
-      // 彗星の動きに引きずられる + 外へ押しのけられる
-      dVel[i * 2] += (s.vel.x * 0.5 - dVel[i * 2]) * k + (dx / d) * speed * f * dt;
-      dVel[i * 2 + 1] += (s.vel.y * 0.5 - dVel[i * 2 + 1]) * k + (dy / d) * speed * f * dt;
-      dEnergy[i] = Math.max(dEnergy[i], f);
-      dTouched[i] = Math.min(1, dTouched[i] + f * 0.5);
-    }
-  }
-  function updateDust(dt, t) {
-    const drag = Math.exp(-2.5 * dt),
-      fade = Math.exp(-1.5 * dt);
-    for (let i = 0; i < D_N; i++) {
-      dVel[i * 2] *= drag;
-      dVel[i * 2 + 1] *= drag;
-      dPos[i * 3] += dVel[i * 2] * dt;
-      dPos[i * 3 + 1] += dVel[i * 2 + 1] * dt;
-      dEnergy[i] *= fade;
-      const twinkle = 0.7 + 0.3 * Math.sin(t * (1 + (dPhase[i] % 2)) + dPhase[i]); // またたき
-      // 一度触れた星は明るいまま残る(影響の跡)。触れた直後はライムに光る
-      tmpA
-        .setScalar(dBase[i] * twinkle)
-        .lerp(AGED, dTouched[i] * 0.6)
-        .lerp(LIME, dEnergy[i]);
-      dCol[i * 3] = tmpA.r;
-      dCol[i * 3 + 1] = tmpA.g;
-      dCol[i * 3 + 2] = tmpA.b;
-    }
-    dGeo.attributes.position.needsUpdate = true;
-    dGeo.attributes.color.needsUpdate = true;
-  }
+  // --- 背景の流体(全員で共有する。GPU で 15 万粒。彗星が近くを通ると巻き込まれ、光る) ---
+  const field = createFluidField({ renderer, PR, dotTex, LIME, worldW });
+  scene.add(field.points);
+  // 航跡: 彗星の頭と歌う口から流れ出す、その人の色の流体(いま動いている部分)
+  const wake = createWake({ renderer, PR, dotTex });
+  scene.add(wake.points);
 
   // ある端末の線・塵の跡・欠片だけを消す。残りは詰め直す
   function clearDrawing(sourceId) {
@@ -1158,7 +1063,8 @@ export function createExperience({ onShake } = {}) {
     drops.instanceColor.needsUpdate = true;
 
     if (!strokes.length) {
-      scatterDust();
+      field.reset(worldW);
+      wake.reset();
       resetParticles();
     } // 誰の線も残っていなければ、星と粒も元に戻す
   }
@@ -1415,38 +1321,12 @@ export function createExperience({ onShake } = {}) {
     gasGeo.attributes.size.needsUpdate = true;
   }
 
-  // ---------- Shake: ライムのグリッチバー + 画面の揺れ ----------
-  const bars = [];
-  const barGeo = new THREE.PlaneGeometry(1, 1);
+  // ---------- Shake: 振りの強さ(見た目はグリッチではなく、流体の散らばり。音のブーンにも使う) ----------
   let shakeEnergy = 0;
 
   function glitch(strength) {
-    const n = 2 + Math.round(strength * 6);
-    for (let i = 0; i < n; i++) {
-      const lime = Math.random() < 0.7;
-      const mat = new THREE.MeshBasicMaterial({
-        color: lime ? LIME : WHITE,
-        transparent: true,
-        opacity: lime ? 0.9 : 0.5,
-      });
-      const bar = new THREE.Mesh(barGeo, mat);
-      bar.name = 'glitch';
-      const tall = Math.random() < 0.7; // 縦長が多め、たまに横長
-      bar.scale.set(
-        tall ? 0.05 + Math.random() * 0.5 : 1 + Math.random() * 3,
-        tall ? 0.6 + Math.random() * WORLD_H * 0.5 : 0.04 + Math.random() * 0.08,
-        1
-      );
-      bar.position.set((Math.random() - 0.5) * worldW, (Math.random() - 0.5) * WORLD_H, -0.5);
-      bar.userData = {
-        born: performance.now(),
-        life: 150 + Math.random() * 350 + strength * 200,
-      };
-      scene.add(bar);
-      bars.push(bar);
-    }
     shakeEnergy = Math.max(shakeEnergy, strength);
-    onShake?.(strength); // 共有画面は HUD のブロックもずらす
+    onShake?.(strength);
   }
 
   // ---------- Sound (Tone.js) ----------
@@ -1617,7 +1497,6 @@ export function createExperience({ onShake } = {}) {
     const sdt = Math.min(Math.max(dt, 1e-4), 1 / 30); // タブ復帰時などの大きな dt で動きが暴れないようにする
 
     updateVoice(sdt, t);
-    updateTerrain(t, voiceLevel);
 
     for (const s of strokes) updateStroke(s, sdt, now);
     gridBuilt = false; // マス目は、押しのける必要があるフレームだけ作り直す
@@ -1625,21 +1504,22 @@ export function createExperience({ onShake } = {}) {
     for (const s of strokes) if (s.active) pushed += avoidHead(s, now);
     updateFragments(sdt);
     updateResidue(now, sdt, t);
-    updateDust(sdt, t);
-    updateParticles(sdt);
-
-    for (let i = bars.length - 1; i >= 0; i--) {
-      const b = bars[i],
-        k = (now - b.userData.born) / b.userData.life;
-      if (k >= 1) {
-        scene.remove(b);
-        b.material.dispose();
-        bars.splice(i, 1);
-        continue;
-      }
-      b.visible = Math.random() > 0.15; // ちらつき
-      b.material.opacity *= 0.97;
+    const heads = [];
+    for (const s of strokes) if (s.marker && heads.length < 64) heads.push(s);
+    field.update(sdt, t, { heads, voice: voiceLevel, shake: shakeEnergy, worldW });
+    // 航跡の発生源: 頭(速いほど多く)と、声を出している口
+    const emitters = [];
+    for (const s of heads) {
+      emitters.push({ x: s.pos.x, y: s.pos.y, vx: s.vel.x, vy: s.vel.y, hue: s.hue, rate: 0.25 + 0.75 * Math.min(1, s.speed / FAST) });
     }
+    for (const [id, v] of singers) {
+      if (emitters.length >= 64) break;
+      if (v.volume < 0.05) continue;
+      const m = mouthOf(id, v);
+      emitters.push({ x: m.x, y: m.y, vx: 0, vy: 1.5 + v.volume * 3, hue: v.hue, rate: Math.min(1, v.volume) });
+    }
+    wake.update(sdt, t, { emitters, voice: voiceLevel, shake: shakeEnergy });
+    updateParticles(sdt);
 
     updateSound(pushed);
     if (audio) {
@@ -1650,8 +1530,25 @@ export function createExperience({ onShake } = {}) {
 
     shakeEnergy *= Math.pow(0.02, dt);
     drawActivity *= Math.pow(0.3, dt);
-    camera.position.x = (Math.random() - 0.5) * shakeEnergy * 0.5;
-    camera.position.y = (Math.random() - 0.5) * shakeEnergy * 0.5;
+    // 画面の脈動: 誰か一人を追うのではなく、みんなの勢いの合計で画面全体が呼吸する。
+    // 描いている人が多く、速いほど、ぐっと迫って微かに揺れる(飽和するので 50 人でも暴れない)。止まるとゆっくり戻る
+    let activity = 0;
+    for (const s of strokes) if (s.active && s.marker) activity += Math.min(1, s.speed / FAST);
+    const pulseTo = 1 - Math.exp(-activity * PULSE_GAIN);
+    const pk = PULSE_W * PULSE_W,
+      pc = 2 * (pulseTo > cam.e ? PULSE_ZETA : 0.9) * PULSE_W; // 上がるときは弾み、戻るときはゆったり
+    const psteps = Math.ceil(dt / (1 / 120)),
+      ph = dt / psteps;
+    for (let i = 0; i < psteps; i++) {
+      cam.ev += (pk * (pulseTo - cam.e) - pc * cam.ev) * ph;
+      cam.e += cam.ev * ph;
+    }
+    const pe = Math.max(0, cam.e);
+    camera.zoom = ZOOM_BASE + pe * ZOOM_PUSH;
+    camera.updateProjectionMatrix();
+    camera.position.x = Math.sin(t * 0.9) * SWAY * pe;
+    camera.position.y = Math.cos(t * 0.7) * SWAY * 0.7 * pe;
+    camera.rotation.z = Math.sin(t * 0.6) * ROLL * pe;
 
     renderer.render(scene, camera);
   });
