@@ -85,11 +85,11 @@ const VERT = /* glsl */ `
 `;
 const FRAG = /* glsl */ `
   uniform sampler2D uMap;
-  uniform float uOpacity, uDim; // uDim: 映り込みは暗く
+  uniform float uOpacity;
   varying vec3 vCol;
   void main() {
     float a = texture2D(uMap, gl_PointCoord).a;
-    gl_FragColor = vec4(vCol * uOpacity * uDim, a);
+    gl_FragColor = vec4(vCol * uOpacity, a);
     #include <colorspace_fragment>
   }
 `;
@@ -152,7 +152,6 @@ export function createBall({ color, dotTex, PR = 1, radius = 0.5, count = 22000 
       uColor: { value: new THREE.Vector3(base.r, base.g, base.b) },
       uLight: { value: LIGHT },
       uOpacity: { value: 1 },
-      uDim: { value: 1 },
     },
     vertexShader: VERT,
     fragmentShader: FRAG,
@@ -163,19 +162,6 @@ export function createBall({ color, dotTex, PR = 1, radius = 0.5, count = 22000 
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
   group.add(points);
-
-  // 水面への映り込み: 同じ粒と同じ uniform で、暗さだけ変えたもう 1 つの Points(呼ぶ側が上下を反転して床の下へ置く)
-  const mirrorMat = new THREE.ShaderMaterial({
-    uniforms: { ...mat.uniforms, uDim: { value: 0.3 } },
-    vertexShader: VERT,
-    fragmentShader: FRAG,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const mirror = new THREE.Points(geo, mirrorMat);
-  mirror.frustumCulled = false;
-  mirror.visible = false;
 
   const rot = new THREE.Quaternion(); // 粒全体の回転(転がり + 自転を積み重ねたもの)
   let vx = 0,
@@ -246,8 +232,7 @@ export function createBall({ color, dotTex, PR = 1, radius = 0.5, count = 22000 
   function dispose() {
     geo.dispose();
     mat.dispose();
-    mirrorMat.dispose();
   }
 
-  return { group, points, mirror, update, setDissolve, setPress, dispose };
+  return { group, points, update, setDissolve, setPress, dispose };
 }

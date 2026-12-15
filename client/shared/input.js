@@ -118,10 +118,23 @@ const point = event => {
     y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height))
   };
 };
+// 指を離した通知が届かなかったとき(システムの操作や、画面の端のスワイプなど)に、押しっぱなしのまま固まらないよう片づける
+function release() {
+  if (pointerId === null) return;
+  send('draw', { type: 'end', ...(lastPoint ?? { x: 0.5, y: 0.5 }) });
+  pointerId = null;
+}
 canvas.addEventListener('pointerdown', event => {
-  if (!started || pointerId !== null || (event.pointerType === 'mouse' && event.button !== 0)) return;
+  if (!started || (event.pointerType === 'mouse' && event.button !== 0)) return;
+  if (pointerId !== null) {
+    // まだ押している指が本当にある間は、2 本目は無視する。キャプチャを失っていたら、古い描きとして片づけて、新しく始める
+    let held = false;
+    try { held = canvas.hasPointerCapture(pointerId); } catch { /* 無効なポインタ */ }
+    if (held) return;
+    release();
+  }
+  try { canvas.setPointerCapture(event.pointerId); } catch { /* 取れなくても、描くことはできる */ }
   pointerId = event.pointerId;
-  canvas.setPointerCapture(pointerId);
   lastPoint = point(event); lastDraw = performance.now();
   if (typeof navigator !== 'undefined') navigator.vibrate?.(8);   // Android のみ(iOS Safari は非対応)
   send('draw', { type: 'start', ...lastPoint });
@@ -140,6 +153,9 @@ function end(event) {
   pointerId = null;
 }
 for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(event, end);
+for (const event of ['pointerup', 'pointercancel']) window.addEventListener(event, end);
+window.addEventListener('blur', release);
+document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
 document.getElementById('clear').addEventListener('click', () => {
   if (pointerId !== null && canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
   pointerId = null;

@@ -14,6 +14,9 @@ function sceneHarness() {
     setSize() {}
     setAnimationLoop(callback) { loop = callback; }
     render() {}
+    getRenderTarget() { return null; }
+    setRenderTarget() {}
+    clear() {}
   }
   class Clock { elapsedTime = 0; getDelta() { this.elapsedTime += 0.1; return 0.1; } }
   const context = vm.createContext({
@@ -33,8 +36,9 @@ function sceneHarness() {
   });
   // import 行はすべて外す。球(ball.js)は THREE だけで動くので、本物を同じ文脈に読み込む
   const strip = (file) => fs.readFileSync(new URL(file, import.meta.url), 'utf8')
-    .replace(/^import .*$/gm, '').replace(/^export function/gm, 'function');
-  const source = strip('../client/shared/ball.js') + '\n' + strip('../client/shared/experience.js');
+    .replace(/^import .*$/gm, '').replace(/^export function/gm, 'function').replace(/^export const/gm, 'const');
+  // 床(floor.js)も本物を読み込む(FLOOR_Y と createFloor は THREE だけで動く)
+  const source = strip('../client/shared/ball.js') + '\n' + 'const { FLOOR_Y, createFloor } = (() => {\n' + strip('../client/shared/floor.js') + '\nreturn { FLOOR_Y, createFloor };\n})();\n' + strip('../client/shared/experience.js');
   const experience = vm.runInContext(source + '\ncreateExperience()', context);
   return { experience, scene, tick: () => loop() };
 }

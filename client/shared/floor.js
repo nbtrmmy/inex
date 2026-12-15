@@ -1,16 +1,28 @@
 import * as THREE from 'three';
 
 // 床と水面。真横から見た世界の「下」。
-//  - 床の線: 細く光る線。玉が落ちて当たる高さ
-//  - 水面  : 床から下。奥(床の線)ほど縞が詰まり、ゆっくり流れてちらつく。玉としぶきの映り込みは experience.js が重ねる
-//  - 波紋  : 玉が落ちた所から、水面を横長の輪が広がる
-// 色は白だけ(明るさは 1 を超えさせない。ブルームは光らせない)。板 1 枚のシェーダーなので軽い
+//  - 床の線 : 細く光る線。玉が当たった所だけ、一瞬ぐっと深くへこんで、すぐ戻る(波は走らせない。衝撃だけ)
+//  - 水面   : 上の世界をそのまま上下反転して映す鏡。玉も煙も背景の粒も、同じ粒立ちで映る(映像は experience.js が渡す)
+//  - 衝撃   : くぼみの形に合わせて映り込みがお椀のように曲がり、小さな輪がレンズのように後を追う
+// 色は白だけ。映り込みは足し算で重ねるだけなので、明るさが 1 を超えて白飛びすることはない
 
 export const FLOOR_Y = -3.2; // 床の高さ(ワールド座標)。玉もしぶきも煙も、これより下へは行かない
 const MAX_RIPPLES = 12;
-const RIPPLE_LIFE = 1.8; // 波紋が消えるまでの秒数
-const RIPPLE_SPEED = 3.2; // 波紋の広がる速さ(ワールド単位/秒)
-const WATER_DEPTH = 3.0; // 水面の板の深さ(画面の下まで届く長さ)
+const RIPPLE_LIFE = 3.0; // 輪が消えるまでの秒数
+const RIPPLE_SPEED = 3.2; // 輪の広がる速さ(ワールド単位/秒)
+const WATER_DEPTH = 4.0; // 水面の板の深さ(画面の下まで届く長さ)
+
+export const REFLECT_GAIN = 0.62; // 映り込みの明るさ
+const REFLECT_BLUR = 0.22; // 深いほど縦に流れる量(線の近くはくっきり)
+// くぼみ: 当たった瞬間に一気に沈み(CRATER_ATTACK 秒)、よく効いたバネで戻る。行き過ぎは 1 割ほどだけ
+const CRATER_DEPTH = 2.6; // 最大の深さ(ワールド単位 × 強さ)
+const CRATER_ATTACK = 0.018;
+const CRATER_DECAY = 1.8,
+  CRATER_OMEGA = 2.8; // 戻る速さ(減衰と角速度)。約 1.8 秒かけて落ち着く
+const CRATER_W0 = 1.3,
+  CRATER_W1 = 2.4; // くぼみの幅: はじめは細く鋭く、戻りながら少し広がる
+const FADE_DEPTH = 2.4; // 映り込みが透明になりきる深さ
+const WAVE_TOP = 0.9; // 板の上端(床の線より上)。盛り上がった水面もここまで映す
 
 const VERT = /* glsl */ `
   varying vec2 vP;
@@ -22,45 +34,133 @@ const VERT = /* glsl */ `
 `;
 
 const FRAG = /* glsl */ `
-  uniform float uT, uFloor;
-  uniform vec4 uRip[${MAX_RIPPLES}]; // x, 経過秒, 強さ, 使わない
+  uniform float uT, uFloor, uGain, uBlur, uHasRefl;
+  uniform sampler2D uRefl;
+  uniform mat4 uVP;
+  uniform vec4 uRip[${MAX_RIPPLES}]; // x, 経過秒, 強さ, 形の種(0..1)
   varying vec2 vP;
+
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  vec3 reflAt(vec2 w) {
+    vec4 c = uVP * vec4(w, 0.0, 1.0);
+    vec2 uv = c.xy * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec3(0.0);
+    return texture2D(uRefl, uv).rgb;
+  }
+  float hash11(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
+  // 粒の流れと同じ渦(experience.js の curl と同じ式)。映り込みをゆがめるのに使う
+  vec2 curlN(vec2 p, float t) {
+    float a = 0.9, b = 1.7, c = 0.55;
+    float dPdx = a * cos(a * p.x + t) * cos(a * p.y - 0.7 * t) + 0.5 * b * cos(b * (p.x + p.y) + 1.3 * t) - 0.8 * c * sin(c * p.x - 0.4 * t) * sin(c * p.y + 0.5 * t);
+    float dPdy = -a * sin(a * p.x + t) * sin(a * p.y - 0.7 * t) + 0.5 * b * cos(b * (p.x + p.y) + 1.3 * t) + 0.8 * c * cos(c * p.x - 0.4 * t) * cos(c * p.y + 0.5 * t);
+    return vec2(dPdy, -dPdx);
+  }
+  // 1 回の衝突が作るくぼみ(正 = 深い)。1 つのお椀ではなく、大小 6 つのくぼみが液体のように混ざり合う:
+  // それぞれ位置・大きさ・深さ・遅れ・戻り方がちがい、中心は外へ流れ、半径はふくらむ。smooth max でとけて合わさる(おわん + くびれ)。
+  // 縁はゆっくりうねる(低い周波数だけ。ギザギザは作らない)。seed = r.w
+  float craterOne(float x, vec4 r) {
+    float a = r.y, sd = r.w;
+    float xw = x + 0.2 * (sin(x * 1.7 + a * 2.0 + sd * 20.0) * 0.6 + sin(x * 3.1 - a * 2.6 + sd * 50.0) * 0.4) * min(1.0, a * 3.0);
+    float w0 = (${CRATER_W0.toFixed(2)} + ${(CRATER_W1 - CRATER_W0).toFixed(2)} * (1.0 - exp(-a * 4.0))) * (0.85 + 0.3 * hash11(sd * 7.1));
+    float sum = 0.0, lift = 0.0;
+    for (int j = 0; j < 6; j++) {
+      float fj = float(j);
+      float h1 = hash11(sd * 13.7 + fj * 3.1), h2 = hash11(sd * 29.3 + fj * 5.7), h3 = hash11(sd * 41.9 + fj * 7.3);
+      float h4 = hash11(sd * 17.1 + fj * 2.3), h5 = hash11(sd * 53.3 + fj * 9.1), h6 = hash11(sd * 67.7 + fj * 4.9);
+      float isMain = j == 0 ? 1.0 : 0.0;
+      float aj = max(a - h4 * 0.07 * fj, 0.0);
+      float att = 1.0 - exp(-aj / ${CRATER_ATTACK.toFixed(3)});
+      float spring = att * exp(-${CRATER_DECAY.toFixed(2)} * (0.8 + 0.5 * h6) * aj) * cos(${CRATER_OMEGA.toFixed(2)} * (0.7 + 0.7 * h5) * aj);
+      float cx = r.x + (1.0 - isMain) * (h1 - 0.5) * 2.2 * w0 * (1.0 + 1.1 * (1.0 - exp(-a * 2.2)));
+      float rad = w0 * mix(0.3 + 0.4 * h2, 1.0, isMain) * (1.0 + 0.5 * (1.0 - exp(-a * 3.0)));
+      float q = (xw - cx) / rad;
+      float dj = ${CRATER_DEPTH.toFixed(2)} * mix(0.25 + 0.35 * h3, 1.0, isMain);
+      float g = exp(-q * q);
+      sum += exp(4.0 * dj * max(spring, 0.0) * g) - 1.0;
+      lift += dj * min(spring, 0.0) * g * 0.6; // 戻るとき、行き過ぎてやわらかく盛り上がる
+    }
+    return log(1.0 + sum) / 4.0 + lift;
+  }
+  // 水面の高さ(ワールド単位。下 = 負)
+  float craterH(float x) {
+    float h = 0.0;
+    for (int i = 0; i < ${MAX_RIPPLES}; i++) {
+      vec4 r = uRip[i];
+      if (r.z <= 0.0 || r.y > ${RIPPLE_LIFE.toFixed(2)}) continue;
+      h -= r.z * craterOne(x, r);
+    }
+    return h;
+  }
+
   void main() {
-    float dy = uFloor - vP.y; // 床の線から下へ測った距離(下 = 正)
-    float below = smoothstep(-0.03, 0.05, dy);
-    float depthv = clamp(dy / 1.8, 0.0, 1.0);
+    float hx = craterH(vP.x);
+    float e = 0.08;
+    float slope = (craterH(vP.x + e) - craterH(vP.x - e)) / (2.0 * e);
+    float surf = uFloor + hx; // いまの水面の高さ
+    float dy = surf - vP.y; // 水面から下へ測った距離(下 = 正)
+    float below = smoothstep(-0.004, 0.02, dy);
+    float depthv = clamp(dy / ${WATER_DEPTH.toFixed(2)}, 0.0, 1.0);
 
-    // 床の線: 細い芯と、やわらかいにじみ
-    float line = exp(-pow(dy / 0.014, 2.0)) * 0.5 + exp(-pow(dy / 0.16, 2.0)) * 0.1;
+    // 床の線: 細い芯。くぼみのふち(急な所)は、太く明るくなる
+    float steep = smoothstep(0.1, 1.2, abs(slope));
+    float line = exp(-pow(dy / (0.007 * (1.0 + 1.2 * steep)), 2.0)) * (0.55 + 0.45 * steep);
+    // 水面のふち: 線に沿った細い光の帯(線より下だけ)。水の面そのものは透明のまま
+    float body = below * 0.05 * exp(-max(dy, 0.0) / 0.07);
 
-    // 水面の縞: 線に近いほど詰まる(奥行き)。横にもとぎれて、ゆっくり流れる
-    float z = 1.0 / (depthv * 1.7 + 0.1);
-    float rows = sin(z * 6.5 - uT * 0.8 + sin(vP.x * 0.6 + uT * 0.25) * 1.4);
-    float streak = smoothstep(0.78, 1.0, rows);
-    float seg = smoothstep(0.2, 0.75, sin(vP.x * (1.3 + z * 0.35) + z * 2.7 + uT * (0.3 + 0.1 * z)));
-    float fade = pow(1.0 - depthv, 1.3);
-    float water = streak * seg * fade * 0.2;
-
-    // 波紋: 落ちた所から広がる横長の輪
-    float rip = 0.0;
+    // 輪: くぼみのあとを追う、小さな 1 本。映り込みをゆがめるレンズで、ほんのり光るだけ
+    vec2 disp = vec2(0.0);
+    float crest = 0.0, swirlE = 0.0;
     for (int i = 0; i < ${MAX_RIPPLES}; i++) {
       vec4 r = uRip[i];
       if (r.z <= 0.0) continue;
-      float d = length(vec2(vP.x - r.x, dy * 3.2));
-      float ring = exp(-pow((d - r.y * ${RIPPLE_SPEED.toFixed(2)}) / 0.09, 2.0));
+      vec2 q = vec2(vP.x - r.x, max(dy, 0.0) * 3.2);
+      float d = length(q) + 1e-4;
+      float u = (d - r.y * ${RIPPLE_SPEED.toFixed(2)}) / 0.16;
+      float g = exp(-u * u);
+      float dg = -2.0 * u * g / 0.16; // 輪の断面の傾き(これが屈折になる)
       float life = 1.0 - r.y / ${RIPPLE_LIFE.toFixed(2)};
-      rip += ring * life * life * r.z;
+      float k = life * life * r.z;
+      disp += vec2(q.x / d, 0.6 * q.y / d) * dg * k * 0.008;
+      crest += g * k;
+      float sx = (vP.x - r.x) / 3.2;
+      swirlE += r.z * exp(-sx * sx) * exp(-r.y * 1.4) * (1.0 - exp(-r.y / 0.05));
     }
-    float a = line + below * (water + rip * 0.45 * (1.0 - depthv * 0.5));
-    gl_FragColor = vec4(vec3(a), 1.0);
+    // 映り込みを、粒と同じ渦でゆがめる(衝突の直後がいちばん強く、約 1.5 秒で静まる)
+    disp += curlN(vec2(vP.x, vP.y) * 1.6, uT * 0.5) * swirlE * 0.1 * (1.0 - clamp(dy / 2.0, 0.0, 1.0));
+
+    // 映り込み: 水面から dy 下は、水面から dy 上の世界。くぼみでは映像がお椀のように伸びて曲がる
+    float wob = sin(vP.y * 6.0 + uT * 0.8 + vP.x * 1.1) * 0.012 * depthv;
+    float fade = pow(1.0 - clamp(dy / ${FADE_DEPTH.toFixed(2)}, 0.0, 1.0), 1.5); // 手前(画面の下)ほど透明に、奥(床の線)ほど濃く
+    float blur = uBlur * depthv;
+    float stretch = clamp(1.0 - 0.9 * hx, 0.55, 1.9);
+    vec2 base = vec2(vP.x + disp.x + slope * (0.12 + max(dy, 0.0) * 0.3) + wob, surf + max(dy, 0.0) * stretch + disp.y);
+    vec3 refl = reflAt(base) * 0.5 + reflAt(base + vec2(0.0, blur)) * 0.25 + reflAt(base - vec2(0.0, blur)) * 0.25;
+    refl *= uGain * fade * uHasRefl;
+
+    // くぼみのふちがきらりと光る(細かい点だけ。にじみは作らない)
+    float act = smoothstep(0.05, 0.5, abs(slope)) + smoothstep(0.05, 0.6, crest);
+    float spark = step(0.965, hash(floor(vec2(vP.x * 70.0, dy * 40.0)) + floor(uT * 3.0))) * act * fade * 0.5;
+
+    float a = line + body + below * (spark + crest * 0.06 * fade);
+    gl_FragColor = vec4(vec3(a) + refl * below, 1.0);
     #include <colorspace_fragment>
   }
 `;
 
 export function createFloor({ worldW }) {
   const rips = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4());
+
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uT: { value: 0 }, uFloor: { value: FLOOR_Y }, uRip: { value: rips } },
+    uniforms: {
+      uT: { value: 0 },
+      uFloor: { value: FLOOR_Y },
+      uRip: { value: rips },
+      uRefl: { value: null },
+      uVP: { value: new THREE.Matrix4() },
+      uGain: { value: REFLECT_GAIN },
+      uBlur: { value: REFLECT_BLUR },
+      uHasRefl: { value: 0 },
+    },
     vertexShader: VERT,
     fragmentShader: FRAG,
     transparent: true,
@@ -75,16 +175,24 @@ export function createFloor({ worldW }) {
 
   function resize(w) {
     // 画面の幅より広く(カメラの揺れで端が見えないように)。床の少し上から、画面の下より先まで
-    const h = WATER_DEPTH + 0.5;
+    const h = WATER_DEPTH + WAVE_TOP;
     mesh.scale.set(w * 1.8, h, 1);
-    mesh.position.set(0, FLOOR_Y + 0.5 - h / 2, -4);
+    mesh.position.set(0, FLOOR_Y + WAVE_TOP - h / 2, -4);
   }
   resize(worldW);
 
+  // 映り込みの映像(床を隠して描いた世界)と、それを引くためのカメラ行列
+  function setReflection(tex, viewProj) {
+    mat.uniforms.uRefl.value = tex;
+    mat.uniforms.uHasRefl.value = tex ? 1 : 0;
+    if (viewProj) mat.uniforms.uVP.value.copy(viewProj);
+  }
+
   const live = []; // { x, age, s }
+  // 衝撃: 当たった所に深いくぼみと、小さな輪を 1 つ
   function ripple(x, strength = 1) {
     if (live.length >= MAX_RIPPLES) live.shift();
-    live.push({ x, age: 0, s: Math.min(1.2, strength) });
+    live.push({ x, age: 0, s: Math.min(1.2, strength), seed: Math.random() });
   }
   function update(dt, t) {
     mat.uniforms.uT.value = t;
@@ -94,12 +202,12 @@ export function createFloor({ worldW }) {
     }
     for (let i = 0; i < MAX_RIPPLES; i++) {
       const r = live[i];
-      if (r) rips[i].set(r.x, r.age, r.s, 0);
+      if (r) rips[i].set(r.x, r.age, r.s, r.seed);
       else rips[i].set(0, 0, 0, 0);
     }
   }
   function clear() {
     live.length = 0;
   }
-  return { mesh, resize, ripple, update, clear };
+  return { mesh, resize, ripple, update, clear, setReflection };
 }
