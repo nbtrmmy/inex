@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js';
+import { FLOOR_Y } from './floor.js';
 
 // 背景の流体: GPU(GPUComputationRenderer / FBO)で 15 万粒を動かす。
 //  - 粒の位置と速度はテクスチャに入っていて、フラグメントシェーダーが毎フレーム更新する
@@ -11,18 +12,18 @@ import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer
 const SIDE = 640; // 粒は SIDE × SIDE 個(640 → 409,600 個。重ければ 512 / 384 / 256)
 const MAX_HEADS = 64;
 const CURL_FREQ = 0.32; // 渦の細かさ(大きいほど細かい渦)
-const CURL_SPEED = 0.55; // 流れの速さ(ワールド単位/秒)
+const CURL_SPEED = 0.18; // 流れの速さ(ワールド単位/秒)
 const CURL_DRIFT = 0.07; // 流れの模様が変わっていく速さ
 const VOICE_TURB = 2.2; // 声が最大のとき、流れが何倍速くなるか(さらに細かい渦も混ざる)
 const HEAD_R = [0.7, 2.0]; // 頭が巻き込む半径(止まっている → 速い)
 const HEAD_PULL = 9; // 頭の動きに引きずられる強さ
 const HEAD_PUSH = 0.55; // 頭から外へ押される強さ
 const ENERGY_DECAY = 1.0; // 触れて光った粒が元に戻る速さ(小さいほど長く光る)
-const BASE_LIGHT = 0.11; // 何もないときの粒の明るさ(15 万粒が加算されるので、ごく暗く)
-const FLOW_LIGHT = 0.063; // 速く流れている粒ほど明るくなる量
+const BASE_LIGHT = 0.08; // 何もないときの粒の明るさ(15 万粒が加算されるので、ごく暗く)
+const FLOW_LIGHT = 0.015; // 速く流れている粒ほど明るくなる量
 const LIME_GLOW = 1.3; // 触れた粒のライムの強さ
 const POINT_PX = 0.7; // 粒の大きさ(px)
-const LIFE = [8, 20]; // 粒の寿命(秒)。尽きたら別の場所に湧き直して、密度をならす
+const LIFE = [4, 9]; // 粒の寿命(秒)。尽きたら別の場所に湧き直して、密度をならす
 const WORLD_H = 10;
 
 const HASH = /* glsl */ `
@@ -201,6 +202,10 @@ const RENDER_VERT = /* glsl */ `
     float dim = min(1.0, ps * ps); // 1 ピクセル未満の粒は、面積の分だけ暗くする
     vLight *= dim;
     vEnergy *= dim;
+    // 床より下には流体がない(水面は floor.js が描く)
+    float above = smoothstep(${FLOOR_Y.toFixed(2)} - 0.01, ${FLOOR_Y.toFixed(2)} + 0.03, p.y);
+    vLight *= above;
+    vEnergy *= above;
   }
 `;
 const RENDER_FRAG = /* glsl */ `
@@ -441,6 +446,7 @@ const W_VERT = /* glsl */ `
     ps *= 1.0 + 1.0 * spark;
     gl_PointSize = max(ps, 1.0);
     vLight *= min(1.0, ps * ps) * mix(1.0, 0.4, spark); // 1 ピクセル未満の粒は、面積の分だけ暗くする
+    vLight *= smoothstep(${FLOOR_Y.toFixed(2)} - 0.01, ${FLOOR_Y.toFixed(2)} + 0.03, p.y); // 床より下には出ない
   }
 `;
 const W_FRAG = /* glsl */ `

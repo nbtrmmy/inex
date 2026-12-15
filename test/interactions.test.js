@@ -14,6 +14,9 @@ function sceneHarness() {
     setSize() {}
     setAnimationLoop(callback) { loop = callback; }
     render() {}
+    getRenderTarget() { return null; }
+    setRenderTarget() {}
+    clear() {}
   }
   class Clock { elapsedTime = 0; getDelta() { this.elapsedTime += 0.1; return 0.1; } }
   const context = vm.createContext({
@@ -33,8 +36,9 @@ function sceneHarness() {
   });
   // import 行はすべて外す。球(ball.js)は THREE だけで動くので、本物を同じ文脈に読み込む
   const strip = (file) => fs.readFileSync(new URL(file, import.meta.url), 'utf8')
-    .replace(/^import .*$/gm, '').replace(/^export function/gm, 'function');
-  const source = strip('../client/shared/ball.js') + '\n' + strip('../client/shared/experience.js');
+    .replace(/^import .*$/gm, '').replace(/^export function/gm, 'function').replace(/^export const/gm, 'const');
+  // 床(floor.js)も本物を読み込む(FLOOR_Y と createFloor は THREE だけで動く)
+  const source = strip('../client/shared/ball.js') + '\n' + 'const { FLOOR_Y, createFloor } = (() => {\n' + strip('../client/shared/floor.js') + '\nreturn { FLOOR_Y, createFloor };\n})();\n' + strip('../client/shared/experience.js');
   const experience = vm.runInContext(source + '\ncreateExperience()', context);
   return { experience, scene, tick: () => loop() };
 }
@@ -52,7 +56,8 @@ test('simultaneous participants keep separate brush strokes and clear only their
   assert.equal(strokes.length, 2);
   const [a, b] = strokes;
   assert.equal(a.userData.sourceId, 'a');
-  assert.ok(a.material.color.r > a.material.color.b && b.material.color.b > b.material.color.r);   // each tip glows in its owner's hue
+  const tintA = a.material.uniforms.uTint.value, tintB = b.material.uniforms.uTint.value;
+  assert.ok(tintA.x > tintA.z && tintB.z > tintB.x);   // each line glows in its owner's hue
   assert.ok(a.geometry.drawRange.count > 0 && b.geometry.drawRange.count > 0);
   assert.ok(a.geometry.attributes.position.getX(0) < 0);
   assert.ok(b.geometry.attributes.position.getX(0) > 0);
@@ -75,27 +80,21 @@ test('simultaneous participants keep separate brush strokes and clear only their
   assert.equal(e.stats().strokes, 2);
 });
 
-test('each voice breathes its own gas from its mouth; silence and leaving stop it; shake renders', () => {
+test('voice and shake are accepted but not drawn; drawing is unaffected', () => {
   const { experience: e, scene, tick } = sceneHarness();
   const square = Array.from({ length: 32 }, (_, i) => (i % 8 < 4 ? 1 : -1));
   e.receive('draw', { sourceId: 'a', type: 'start', x: 0.2, y: 0.5, hue: 0 });
   e.receive('draw', { sourceId: 'a', type: 'end', x: 0.2, y: 0.5 });
   e.receive('voice', { sourceId: 'a', hue: 0, volume: 0.8, pitch: 0.5, clarity: 0.9, brightness: 0.5, wave: square });
-  e.receive('voice', { sourceId: 'b', volume: 0 });                 // a silent participant adds nothing
-  e.receive('voice', { sourceId: 'c', volume: 0.5 });               // volume-only input still works
+  e.receive('voice', { sourceId: 'c', volume: 0.5 });
   e.receive('shake', { sourceId: 'b', strength: 0.5 });
   for (let i = 0; i < 8; i++) tick();
-  const gas = named(scene, 'voice')[0];
-  assert.ok(gas.geometry.drawRange.count > 0);
-  assert.ok(e.stats().voice > 0.5);
-  assert.ok(named(scene, 'glitch').length >= 2);
-  // a's breath comes out where a last drew (left side)
-  assert.ok(gas.geometry.attributes.position.getX(0) < 0);
+  // 声と振りは、いまは画面に出さない(experience.js の receive を参照)
+  assert.equal(named(scene, 'voice').length, 0);
+  assert.equal(named(scene, 'glitch').length, 0);
+  assert.equal(named(scene, 'stroke').length, 1);
   e.receive('source-left', { sourceId: 'a' });
-  e.receive('source-left', { sourceId: 'c' });
-  for (let i = 0; i < 250; i++) tick();                              // existing gas fades after its life
-  assert.equal(gas.geometry.drawRange.count, 0);
-  assert.ok(e.stats().voice < 0.01);
+  for (let i = 0; i < 5; i++) tick();
 });
 
 test('relay identifies senders, preserves rapid start/end, rejects invalid input and targets displays only', () => {
@@ -172,7 +171,7 @@ test('input gives local feedback, sends connected events once, and never subscri
   const socket = { connected: true, on(event) { subscriptions.push(event); }, emit(...args) { remote.push(args); } };
   const context = vm.createContext({
     createPad: () => ({ canvas: element('canvas'), receive: (...args) => local.push(args), setColor: () => '' }),
-    io: () => socket, document: { getElementById: element },
+    io: () => socket, document: { getElementById: element, addEventListener() {} },
     window: { isSecureContext: false, addEventListener() {} }, performance
   });
   const source = fs.readFileSync(new URL('../client/shared/input.js', import.meta.url), 'utf8')
