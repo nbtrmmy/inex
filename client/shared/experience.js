@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { createBall } from './ball.js';
 import { createFluidField, createWake } from './fluid-field.js';
 
@@ -21,6 +25,23 @@ export function createExperience() {
   scene.background = new THREE.Color(BG);
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
   let worldW = WORLD_H;
+  // 光のにじみ(ブルーム)。控えめに: しきい値を高くして、いちばん明るい芯だけが光り、点の粒立ちは残す。?bloom=0 で切れる
+  const BLOOM_ON = new URLSearchParams(location.search).get('bloom') !== '0';
+  const BLOOM_STRENGTH = 0.2; // 光の強さ
+  const BLOOM_RADIUS = 0.2; // にじみの広がり(小さいほど締まる)
+  const BLOOM_THRESHOLD = 1.0; // これより明るい所だけ光る(煙・背景は光らない)
+  const BLOOM_PULSE = 0.2; // みんなが勢いよく動くとき、強さが増える割合
+  const BLOOM_MAX = 0.4; // 強さの上限(50 人でも白飛びさせない)
+  let composer = null,
+    bloomPass = null;
+  if (BLOOM_ON) {
+    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+    composer = new EffectComposer(renderer, rt);
+    composer.addPass(new RenderPass(scene, camera));
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD);
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+  }
   // 画面の脈動(みんなの操作の勢いで、画面全体が呼吸する。特定の人は追わない)
   const ZOOM_BASE = 1.08; // 常に少し寄っておく(揺れて端が見えないように)
   const ZOOM_PUSH = 0.2; // みんなが勢いよく動くと、さらに寄る
@@ -35,6 +56,7 @@ export function createExperience() {
     const w = innerWidth,
       h = innerHeight;
     renderer.setSize(w, h);
+    if (composer) composer.setSize(w, h);
     worldW = WORLD_H * (w / h);
     camera.left = -worldW / 2;
     camera.right = worldW / 2;
@@ -55,7 +77,7 @@ export function createExperience() {
   const toWorld = (x, y) => {
     const t = 1 - y; // 0 = 手前(iPhone の下) → 1 = 奥(iPhone の上)
     const wy = HORIZON_Y - (HORIZON_Y - NEAR_Y) / (1 + PERSP_K * t);
-    return new THREE.Vector3((x - 0.5) * worldW / (1 + PERSP_X * t), wy, 0);
+    return new THREE.Vector3(((x - 0.5) * worldW) / (1 + PERSP_X * t), wy, 0);
   };
   const tmpC = new THREE.Color(),
     tmpA = new THREE.Color(),
@@ -574,6 +596,9 @@ export function createExperience() {
   const P_MAX = 12000;
   const P_SIZE = 2.6; // 粒の大きさ(px)
   const P_RATE = 14; // 粒の出る量(大きいほど多い)
+  const P_FAST_SPEED = 4; // 粒の速さ(ワールド単位/秒)がこれ以上なら「速い」
+  const P_SLOW_LIGHT = 0.6,
+    P_FAST_LIGHT = 1.1; // 遅い粒は少し暗く、速い粒は明るく
   const WIND_X = 0.25,
     WIND_Y = 0.45; // 太陽風。粒は少しずつこの向きへ流され、尾が曲がる
   const pGeo = new THREE.BufferGeometry();
@@ -665,7 +690,9 @@ export function createExperience() {
       pPos[i * 3 + 1] += pVel[i * 2 + 1] * dt;
       pPos[i * 3 + 2] = zAt(pPos[i * 3 + 1]);
       const life = Math.max(0, 1 - pAge[i] / pLife[i]);
-      tmpB.copy(pTint[i] ? LIME : WHITE).multiplyScalar(life * life * 0.85 * lightAt(pPos[i * 3 + 1])); // 加算合成なので、暗くするほど消える
+      const spd = Math.min(1, Math.hypot(pVel[i * 2], pVel[i * 2 + 1]) / P_FAST_SPEED);
+      const hot = P_SLOW_LIGHT + (P_FAST_LIGHT - P_SLOW_LIGHT) * spd; // 速い粒ほど白く強く(1 を超えた分だけブルームで光る)
+      tmpB.copy(pTint[i] ? LIME : WHITE).multiplyScalar(life * life * 0.85 * hot * lightAt(pPos[i * 3 + 1])); // 加算合成なので、暗くするほど消える
       pCol[i * 3] = tmpB.r;
       pCol[i * 3 + 1] = tmpB.g;
       pCol[i * 3 + 2] = tmpB.b;
@@ -1213,7 +1240,6 @@ export function createExperience() {
       now = performance.now();
     const sdt = Math.min(Math.max(dt, 1e-4), 1 / 30); // タブ復帰時などの大きな dt で動きが暴れないようにする
 
-
     for (const s of strokes) updateStroke(s, sdt, now);
     gridBuilt = false; // マス目は、押しのける必要があるフレームだけ作り直す
     let pushed = 0;
@@ -1257,7 +1283,10 @@ export function createExperience() {
     camera.position.y = Math.cos(t * 0.7) * SWAY * 0.7 * pe;
     camera.rotation.z = Math.sin(t * 0.6) * ROLL * pe;
 
-    renderer.render(scene, camera);
+    if (composer) {
+      bloomPass.strength = Math.min(BLOOM_MAX, BLOOM_STRENGTH * (1 + pe * BLOOM_PULSE));
+      composer.render();
+    } else renderer.render(scene, camera);
   });
 
   return { canvas: renderer.domElement, receive, startAudio, stats };
