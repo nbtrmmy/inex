@@ -16,74 +16,25 @@
     html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
     canvas { display: block; }
 
-    /* ---------- HUD (画面に重ねる文字・ブロック) ---------- */
-    #hud { position: fixed; inset: 0; pointer-events: none; font: 10px/1.5 var(--mono); color: var(--ink); letter-spacing: .08em; text-transform: uppercase; }
-    .tl { position: absolute; left: 24px; top: 18px; }
-    .tl b { font-size: 13px; letter-spacing: .02em; text-transform: none; }
-    .tl span, .br span { color: var(--dim); }
-    .tr { position: absolute; right: 24px; top: 18px; display: flex; gap: 10px; align-items: center; }
-    .badge { background: var(--lime); color: var(--bg); font-weight: 700; padding: 2px 7px; border-radius: 6px; }
-    .badge.off { background: var(--dim); }
-    .rule { position: absolute; left: 24px; right: 24px; border-top: 1px dashed var(--rule); }
-    .rule.top { top: 64px; }
-    .rule.bottom { bottom: 64px; }
-
-    .block { position: absolute; background: var(--lime); color: var(--bg); display: flex; align-items: center; justify-content: center;
-             writing-mode: vertical-rl; font-weight: 700; letter-spacing: .25em; overflow: hidden;
-             background-image: repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 1px, transparent 1px 7px); }
-    .block.b1 { left: 0; top: 22%; width: 5.5vw; height: 30vh; font-size: 11px; }
-    .block.b2 { right: 8vw; top: 52%; width: 2.6vw; height: 15vh; font-size: 9px; }
-    .block.b3 { left: 36%; top: 70%; width: 3vw; height: 18vh; opacity: .9; background-image: radial-gradient(circle, rgba(0,0,0,.45) 1px, transparent 1.6px); background-size: 5px 5px; }
-
-    .cols { position: absolute; width: 1.1vw; background-image: radial-gradient(circle, currentColor 1px, transparent 1.5px); background-size: 6px 6px; }
-    .cols.c1 { left: 38%; top: 12%; height: 56%; color: var(--lime); opacity: .55; }
-    .cols.c2 { right: 13%; top: 9%; height: 80%; color: #fff; opacity: .22; }
-    .cols.c3 { left: 9%; top: 70%; height: 20%; color: var(--lime); opacity: .4; }
-
-    .meters { position: absolute; left: 24px; bottom: 78px; display: grid; gap: 6px; }
-    .m { display: grid; grid-template-columns: 48px 140px 40px; align-items: center; gap: 8px; }
-    .m i { display: block; height: 6px; border: 1px solid var(--dim); }
-    .m i b { display: block; height: 100%; width: 0; background: var(--lime); }
-    .m em { font-style: normal; color: var(--dim); }
-    .br { position: absolute; right: 24px; bottom: 78px; text-align: right; }
-    .bl { position: absolute; left: 24px; bottom: 30px; color: var(--dim); }
-    .bl b { color: var(--ink); font-weight: 400; }
-
     #join { position: fixed; right: 24px; bottom: 120px; display: none; text-align: center; font: 10px/1.5 var(--mono); color: var(--ink); letter-spacing: .08em; z-index: 5; }
     #join.ready { display: block; }
-    #join .qr { width: 15vh; height: 15vh; min-width: 120px; min-height: 120px; padding: 8px; background: var(--lime); margin-bottom: 6px; }
+    #join .qr { width: 15vh; height: 15vh; min-width: 120px; min-height: 120px; padding: 8px; background: #fff; }
     #join .qr svg { display: block; width: 100%; height: 100%; }
-    #join small { display: block; color: var(--dim); text-transform: none; max-width: 22vh; word-break: break-all; }
 
-    #start { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(21,21,21,.92); border: 0; cursor: pointer; z-index: 10;
-             font: 700 14px var(--mono); letter-spacing: .2em; color: var(--bg); }
-    #start span { background: var(--lime); padding: 14px 22px; }
-    #start.hidden { display: none; }
+    /* 音が始まる前は画面を暗くしておく。始まると明るくなる(文字なし) */
+    /* 周辺を落として、中央に視線を集める */
+    #vignette { position: fixed; inset: 0; background: radial-gradient(ellipse at 50% 55%, transparent 45%, rgba(0, 0, 0, .55) 100%); pointer-events: none; z-index: 4; }
+    #dim { position: fixed; inset: 0; background: rgba(0, 0, 0, .78); pointer-events: none; z-index: 10; transition: opacity 1.2s ease; }
+    #dim.off { opacity: 0; }
   </style>
   <script type="importmap">
-    { "imports": { "three": "/vendor/three/three.module.js" } }
+    { "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
   </script>
 </head>
 <body>
-  <div id="hud">
-    <div class="tl"><b>inEX</b> / interactive expression<br><span>SAG1 — 2026 — draw · speak · shake</span></div>
-    <div class="tr"><span id="status">connecting</span><span class="badge off" id="live">LIVE</span></div>
-    <div class="rule top"></div>
-    <div class="block b1">Express yourself.</div>
-    <div class="block b2">Your way.</div>
-    <div class="block b3"></div>
-    <div class="cols c1"></div><div class="cols c2"></div><div class="cols c3"></div>
-    <div class="meters">
-      <div class="m"><span>draw</span><i><b id="mDraw"></b></i><em id="vDraw">0.00</em></div>
-      <div class="m"><span>voice</span><i><b id="mVoice"></b></i><em id="vVoice">0.00</em></div>
-      <div class="m"><span>shake</span><i><b id="mShake"></b></i><em id="vShake">0.00</em></div>
-    </div>
-    <div class="br"><span id="clock">00:00:00</span><br><span id="count">strokes 000</span></div>
-    <div class="rule bottom"></div>
-    <div class="bl"><b>Express Yourself. Your Way.</b> — draw · speak · shake</div>
-  </div>
-  <div id="join"><div class="qr" id="joinQr"></div>SCAN TO JOIN<small id="joinUrl"></small></div>
-  <button id="start"><span>CLICK TO START SOUND</span></button>
+  <div id="vignette"></div>
+  <div id="dim"></div>
+  <div id="join"><div class="qr" id="joinQr"></div></div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="/vendor/tone/Tone.js"></script>

@@ -37,6 +37,7 @@ const isLocal = headers => mode === 'lan' || (
 // 開発中は毎回最新のスクリプトを読ませる(Safari が古い JS を使い続けるのを防ぐ)
 app.use('/shared', express.static(path.join(root, 'client/shared'), { setHeaders: res => res.setHeader('Cache-Control', 'no-cache') }));
 app.use('/vendor/three', express.static(path.join(root, 'node_modules/three/build')));
+app.use('/vendor/three-addons', express.static(path.join(root, 'node_modules/three/examples/jsm')));
 app.use('/vendor/tone', express.static(path.join(root, 'node_modules/tone/build')));
 app.get('/', (_req, res) => res.redirect('/input'));
 app.get('/input', (_req, res) => res.sendFile(path.join(root, 'client/input/index.html')));

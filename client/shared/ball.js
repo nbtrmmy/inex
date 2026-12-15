@@ -1,0 +1,173 @@
+import * as THREE from 'three';
+
+// Draw の頭: 無数の粒だけでできた立体の球。
+// 中を光で塗りつぶさず、細かい粒がぎっしり並んだ殻の密度で、球の形と陰影が見える。
+//  - 粒は表面の薄い殻にほとんど集まる(ふちほど粒が重なって、リムが自然に明るくなる)。内側にも少し
+//  - 動かすと塊が進む向きに押しつぶされ、後ろの粒が尾を引いて涙形に伸びる(粒ごとに遅れ方がちがう)
+//  - 進む向きに合わせて転がる(回転軸は速度に垂直)。止まっていてもゆっくり息をして回る
+// 数千粒を毎フレーム動かすので、位置も明るさも頂点シェーダーで計算する(CPU は回転を 1 つ渡すだけ)。
+// 平行投影のカメラでも立体に見えるよう、粒の位置を球として回してから明るさを決める。
+
+const LIGHT = new THREE.Vector3(-0.3, 0.45, 0.84).normalize();
+const UP = new THREE.Vector3(0.3, 1, 0.2).normalize();
+const _q = new THREE.Quaternion(),
+  _axis = new THREE.Vector3(),
+  _m4 = new THREE.Matrix4();
+
+const VERT = /* glsl */ `
+  uniform mat3 uRot;
+  uniform vec2 uHead;
+  uniform float uFast, uT, uR, uPx, uGain;
+  uniform vec3 uColor, uLight;
+  attribute float aRad, aLag, aPh, aSp, aSeed;
+  varying vec3 vCol;
+  void main() {
+    vec3 w = uRot * position; // position = 球の上の向き(単位ベクトル)
+    // 流体のように: 粒が表面をゆっくり渦を巻いて流れ(止まっていても)、球全体が呼吸してうねる
+    vec3 fl = vec3(
+      sin(w.y * 2.3 + uT * 0.7 + aPh * 0.15) + sin(w.z * 3.1 - uT * 0.5),
+      sin(w.z * 2.1 + uT * 0.6) + sin(w.x * 3.3 + uT * 0.45 + aPh * 0.15),
+      sin(w.x * 2.5 - uT * 0.65) + sin(w.y * 2.9 + uT * 0.55));
+    w = normalize(w + 0.2 * fl);
+    float lobe = 0.1 * sin(dot(w, vec3(0.8, 0.5, 0.3)) * 2.4 + uT * 0.9) * sin(dot(w, vec3(-0.3, 0.7, 0.6)) * 2.0 - uT * 0.6);
+    float amp = 0.1 + 0.12 * uFast; // 表面のゆらぎ
+    float n = 1.0 + lobe + amp * (0.6 * sin(uT * aSp + aPh + w.x * 3.1) + 0.4 * sin(uT * 1.9 * aSp - aPh * 1.3 + w.y * 4.3));
+    float r = aRad * n * uR;
+    float dotv = dot(w.xy, uHead);
+    float behind = 0.5 - 0.5 * dotv; // 0 = 進む側, 1 = 後ろ側
+    float trail = uFast * uR * aLag * (0.3 + 2.2 * behind); // 後ろの粒ほど大きく遅れる
+    float squash = uFast * uR * 0.14 * max(0.0, dotv); // 進む側は少しつぶれる
+    vec3 p = vec3(w.xy * r - uHead * (trail + squash), w.z * r);
+
+    // 陰影: 光の当たる側は明るく、影の側はほぼ暗い。ふちの光は光の当たる側だけ。小さなハイライトも
+    float lam = dot(w, uLight);
+    float diff = smoothstep(-0.25, 0.7, lam);
+    float rim = pow(1.0 - abs(w.z), 3.0) * diff;
+    vec3 hv = normalize(uLight + vec3(0.0, 0.0, 1.0));
+    float spec = pow(max(0.0, dot(w, hv)), 28.0);
+    float depth = w.z > 0.0 ? 1.0 : 0.15; // 奥の粒は手前に隠れて暗い
+    float front = smoothstep(0.0, 1.0, w.z); // 手前(見ている側)ほど明るい
+    float b = (0.05 + 0.8 * diff + 0.5 * front + 0.45 * rim + 1.1 * spec) * depth * (0.4 + 0.6 * aRad) * (1.0 - 0.6 * aLag * uFast * behind);
+    vCol = uColor * b * uGain * (0.7 + 0.6 * aSeed);
+    float ps = uPx * (0.75 + 0.5 * aSeed) * (0.75 + 0.5 * diff); // 光の当たる粒は少し大きく
+    float spark = step(0.9, aSeed); // 約 1 割は大きくきらめく粒(細かい粒の中に混ぜて、粒らしさを出す)
+    ps *= 1.0 + 1.2 * spark;
+    gl_PointSize = max(ps, 1.0);
+    vCol *= min(1.0, ps * ps) * mix(1.0, 0.3, spark); // 1 ピクセル未満の粒は、面積の分だけ暗くする。大きい粒は面積が増えた分、1 粒を暗くして全体の明るさを保つ
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  }
+`;
+const FRAG = /* glsl */ `
+  uniform sampler2D uMap;
+  uniform float uOpacity;
+  varying vec3 vCol;
+  void main() {
+    float a = texture2D(uMap, gl_PointCoord).a;
+    gl_FragColor = vec4(vCol * uOpacity, a);
+    #include <colorspace_fragment>
+  }
+`;
+
+export function createBall({ color, dotTex, PR = 1, radius = 0.5, count = 22000 }) {
+  const R = radius;
+  const group = new THREE.Group();
+
+  // ---- 粒 ----
+  const dir = new Float32Array(count * 3),
+    rad = new Float32Array(count), // 中心からの距離(0..1)
+    lag = new Float32Array(count), // 動いた時の遅れやすさ
+    ph = new Float32Array(count),
+    sp = new Float32Array(count),
+    seed = new Float32Array(count);
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < count; i++) {
+    // 向きはフィボナッチ球で均等に敷き、少しずらして規則正しさを消す。半径は表面ほど密に、中心へなめらかにまばらに(殻と内側の段差を作らない)
+    const yy = 1 - ((i + 0.5) / count) * 2,
+      rr = Math.sqrt(1 - yy * yy),
+      th = i * golden;
+    const x = Math.cos(th) * rr + (Math.random() - 0.5) * 0.04,
+      y = yy + (Math.random() - 0.5) * 0.04,
+      z = Math.sin(th) * rr + (Math.random() - 0.5) * 0.04;
+    rad[i] = Math.pow(Math.random(), 0.3);
+    const l = Math.hypot(x, y, z) || 1;
+    dir.set([x / l, y / l, z / l], i * 3);
+    lag[i] = Math.pow(Math.random(), 1.6);
+    ph[i] = Math.random() * Math.PI * 2;
+    sp[i] = 0.8 + Math.random() * 1.6;
+    seed[i] = Math.random();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(dir, 3));
+  geo.setAttribute('aRad', new THREE.BufferAttribute(rad, 1));
+  geo.setAttribute('aLag', new THREE.BufferAttribute(lag, 1));
+  geo.setAttribute('aPh', new THREE.BufferAttribute(ph, 1));
+  geo.setAttribute('aSp', new THREE.BufferAttribute(sp, 1));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+
+  const base = new THREE.Color(0xffffff).lerp(color, 0.25);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: dotTex },
+      uRot: { value: new THREE.Matrix3() },
+      uHead: { value: new THREE.Vector2() },
+      uFast: { value: 0 },
+      uT: { value: 0 },
+      uR: { value: R },
+      uPx: { value: 0.75 * PR },
+      uGain: { value: 0.5 }, // 粒の数が増えた分、1 粒を暗くする(加算合成で白飛びさせない)
+      uColor: { value: new THREE.Vector3(base.r, base.g, base.b) },
+      uLight: { value: LIGHT },
+      uOpacity: { value: 1 },
+    },
+    vertexShader: VERT,
+    fragmentShader: FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  group.add(points);
+
+  const rot = new THREE.Quaternion(); // 粒全体の回転(転がり + 自転を積み重ねたもの)
+  let vx = 0,
+    vy = 0,
+    spins = 0; // なめらかにした速度(進む向きの尾の向き)
+
+  // vel: ワールド座標の速度(単位/秒)、fast: 0..1 の速さ、size: 奥行きによる大きさ
+  function update(dt, t, velX, velY, speed, fast, size) {
+    const k = Math.min(1, dt * 12);
+    vx += (velX - vx) * k;
+    vy += (velY - vy) * k;
+    const sm = Math.hypot(vx, vy);
+    const hx = sm > 0.5 ? vx / sm : 0,
+      hy = sm > 0.5 ? vy / sm : 0;
+
+    // 転がる: 回転軸は速度に垂直、角速度 = 速さ / 半径(上限あり)。止まっていてもゆっくり回る
+    _axis.set(-hy, hx, 0);
+    const roll = Math.min(9, sm / R) * (sm > 0.5 ? 0.8 : 0);
+    if (roll > 0.01) {
+      _q.setFromAxisAngle(_axis, roll * dt);
+      rot.premultiply(_q);
+    }
+    _q.setFromAxisAngle(UP, 0.55 * dt);
+    rot.premultiply(_q);
+    if (++spins % 240 === 0) rot.normalize(); // 積み重ねによる誤差をならす
+
+    const u = mat.uniforms;
+    _m4.makeRotationFromQuaternion(rot);
+    u.uRot.value.setFromMatrix4(_m4);
+    u.uHead.value.set(hx, hy);
+    u.uFast.value = fast;
+    u.uT.value = t;
+    u.uOpacity.value = mat.opacity;
+    u.uPx.value = Math.max(0.45, Math.min(1.2, 0.55 * Math.sqrt(size))) * PR;
+  }
+
+  function dispose() {
+    geo.dispose();
+    mat.dispose();
+  }
+
+  return { group, points, update, dispose };
+}
