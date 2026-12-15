@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js';
+import { FLOOR_Y } from './floor.js';
 
 // 背景の流体: GPU(GPUComputationRenderer / FBO)で 15 万粒を動かす。
 //  - 粒の位置と速度はテクスチャに入っていて、フラグメントシェーダーが毎フレーム更新する
@@ -201,6 +202,10 @@ const RENDER_VERT = /* glsl */ `
     float dim = min(1.0, ps * ps); // 1 ピクセル未満の粒は、面積の分だけ暗くする
     vLight *= dim;
     vEnergy *= dim;
+    // 床より下には流体がない(水面は floor.js が描く)
+    float above = smoothstep(${FLOOR_Y.toFixed(2)} - 0.1, ${FLOOR_Y.toFixed(2)} + 0.25, p.y);
+    vLight *= above;
+    vEnergy *= above;
   }
 `;
 const RENDER_FRAG = /* glsl */ `
@@ -441,6 +446,7 @@ const W_VERT = /* glsl */ `
     ps *= 1.0 + 1.0 * spark;
     gl_PointSize = max(ps, 1.0);
     vLight *= min(1.0, ps * ps) * mix(1.0, 0.4, spark); // 1 ピクセル未満の粒は、面積の分だけ暗くする
+    vLight *= smoothstep(${FLOOR_Y.toFixed(2)} - 0.1, ${FLOOR_Y.toFixed(2)} + 0.25, p.y); // 床より下には出ない
   }
 `;
 const W_FRAG = /* glsl */ `
