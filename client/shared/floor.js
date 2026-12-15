@@ -126,15 +126,16 @@ const FRAG = /* glsl */ `
       swirlE += r.z * exp(-sx * sx) * exp(-r.y * 1.4) * (1.0 - exp(-r.y / 0.05));
     }
     // 映り込みを、粒と同じ渦でゆがめる(衝突の直後がいちばん強く、約 1.5 秒で静まる)
-    disp += curlN(vec2(vP.x, vP.y) * 1.6, uT * 0.5) * swirlE * 0.1 * (1.0 - clamp(dy / 2.0, 0.0, 1.0));
+    disp += curlN(vec2(vP.x, vP.y) * 1.6, uT * 0.5) * swirlE * 0.03 * (1.0 - clamp(dy / 2.0, 0.0, 1.0));
 
     // 映り込み: 水面から dy 下は、水面から dy 上の世界。くぼみでは映像がお椀のように伸びて曲がる
-    float wob = sin(vP.y * 6.0 + uT * 0.8 + vP.x * 1.1) * 0.012 * depthv;
     float fade = pow(1.0 - clamp(dy / ${FADE_DEPTH.toFixed(2)}, 0.0, 1.0), 1.5); // 手前(画面の下)ほど透明に、奥(床の線)ほど濃く
     float blur = uBlur * depthv;
     float stretch = clamp(1.0 - 0.9 * hx, 0.55, 1.9);
-    vec2 base = vec2(vP.x + disp.x + slope * (0.12 + max(dy, 0.0) * 0.3) + wob, surf + max(dy, 0.0) * stretch + disp.y);
-    vec3 refl = reflAt(base) * 0.5 + reflAt(base + vec2(0.0, blur)) * 0.25 + reflAt(base - vec2(0.0, blur)) * 0.25;
+    // 鏡の基準は、くぼんだ水面ではなく平らな水面 uFloor。水面より下の世界(水中を進む線)は、決して映さない(ずれた複製が階段状のギザギザになるため)
+    float top = uFloor + 0.01;
+    vec2 base = vec2(vP.x + disp.x + slope * (0.12 + max(dy, 0.0) * 0.3), uFloor + max(uFloor - vP.y, 0.0) * stretch + disp.y);
+    vec3 refl = reflAt(vec2(base.x, max(base.y, top))) * 0.5 + reflAt(vec2(base.x, max(base.y + blur, top))) * 0.25 + reflAt(vec2(base.x, max(base.y - blur, top))) * 0.25;
     refl *= uGain * fade * uHasRefl;
 
     // くぼみのふちがきらりと光る(細かい点だけ。にじみは作らない)

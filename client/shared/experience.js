@@ -198,6 +198,22 @@ export function createExperience() {
   const FOCUS_LEAD = 0.2; // 落ちている最中の、落ちる先への先読みの強さ(0..1)
   const FOCUS_Y = 1.7; // 向ける、床からの高さ
   const FOCUS_PAN = 0.6; // 向けた先へ、画面を寄せる割合(1 = 真ん中に据える。控えめに傾ける)
+  // 軌跡の幅: 速いほど細い軌跡、長く止まるほど大きな丸が残る(筆の太さと同じ向き)
+  const TRAIL_FAST_K = 0.4; // いちばん速いときの、軌跡の輪の半径の倍率
+  const TRAIL_DWELL_K = 1.55; // 長く止まったときの、輪の半径の倍率
+  const BALL_DWELL_K = 1.25; // 長く止まったとき、玉そのものがふくらむ倍率
+  const TRAIL_SHRINK = 12; // 細くなる速さ(はじく瞬間に一気に)
+  const TRAIL_GROW = 2.2; // 大きくなる速さ(ゆっくりふくらむ)
+  // 速い draw のエフェクト: 玉のふちから後ろへ流れる航跡、まわりの煙を左右へ割る波、はじいた瞬間の円錐状の衝撃
+  const WAKE_MIN = 4; // この速さ(ワールド単位/秒)から航跡が出始める
+  const WAKE_RATE = 1100; // 最高速のとき、1 秒あたりに出す粒の数
+  const WAKE_GRAV = 0.02; // 航跡の粒の重力(ほぼ 0。遅くなったら渦の流れに乗り移る道を使うための値)
+  const PUSH_MIN = 8; // この速さから、まわりの煙を左右へ割る
+  const PUSH_R = 2.6; // 煙を割る範囲(玉の半径に対する倍率)
+  const STRIKE_ACC = 0.45; // この加速(0..1)以上ではじいたとき、衝撃を出す
+  const STRIKE_MIN_SPEED = 9; // 衝撃が出る最低の速さ
+  const STRIKE_GAP = 320; // 衝撃の最短の間隔(ms)
+  const STRIKE_N = 260; // 衝撃で出る粒の数(最大)
   const strokes = [];
   const active = new Map(); // 端末ごとの、描いている途中の線
   let drawActivity = 0,
@@ -270,12 +286,15 @@ export function createExperience() {
       vec3 col;
       // 消えるとき: ふちの光が先にやわらかく薄れ、芯は粒が抜けるように少しずつ穴が増え、明るさもなめらかに下がる
       float h = fract(sin(dot(floor(gl_FragCoord.xy * 0.5) + floor(vAge * 6.0), vec2(127.1, 311.7))) * 43758.5453);
-      float keep = step(h, 1.0 - kf); // 終わりに向けて、粒がほどけて抜けていく
-      float swell = 1.0 + 0.5 * sin(kf * 3.14159); // ほどける瞬間、ふわっとふくらむ
-      col = (vec3(core * (${ENGRAVE_CORE.toFixed(2)} + ${ENGRAVE_HOT.toFixed(2)} * heat)) + uTint * halo * (0.28 + 0.4 * heat)) * keep * swell;
-      // 水面より下: すぐ暗くなり、深いほど薄れる(線は水の中へ溶けていく)
+      // 水面より下へ入る度合い(0..1)。境目はなめらかにつなぐ
       float dep = max(${FLOOR_Y.toFixed(3)} - vY, 0.0);
-      col *= mix(1.0, 0.6 * exp(-dep * 0.8), smoothstep(0.0, 0.06, dep));
+      float inW = smoothstep(0.0, 0.3, dep);
+      // 水の上: 粒が抜けるように穴が増える(同時に煙の粒が湧く)。水の中: 穴は作らず、なめらかに薄れる(穴だけ残るとギザギザに見えるため)
+      float keep = mix(step(h, 1.0 - kf), 1.0 - kf, inW);
+      float swell = mix(1.0 + 0.5 * sin(kf * 3.14159), 1.0, inW); // ほどける瞬間、ふわっとふくらむ
+      col = (vec3(core * (${ENGRAVE_CORE.toFixed(2)} + ${ENGRAVE_HOT.toFixed(2)} * heat) * (1.0 - 0.4 * inW)) + uTint * halo * (0.28 + 0.4 * heat)) * keep * swell;
+      // 水面より下: 深いほど薄れる(線は水の中へ溶けていく)
+      col *= mix(1.0, 0.0, smoothstep(0.0, 0.12, dep)); // 水面より下の実物の線は描かない(水の中の姿は、鏡の映り込み 1 本だけにする)
       gl_FragColor = vec4(col * vB, 1.0);
       #include <colorspace_fragment>
     }
@@ -379,6 +398,10 @@ export function createExperience() {
       endFast: 0, // 離した瞬間の速さ(0..1)。速いほど鋭い「払い」で終わる
       endLen: LINE_CAP, // 抜きをすぼめる距離
       sink: false, // 水面を突き抜けて、水の中を進んでいる
+      plunge: false, // 床(水面)に当たって、突き抜けている途中(まだ線の中心は水面より上)
+      trailK: 1, // 軌跡の輪の半径の倍率(速いと細く、止まると大きく)
+      ballK: 1, // 玉の大きさの倍率(止まると少しふくらむ)
+      dwellK: 1,
       sinkT0: 0,
       dwell: 0, // 止まっている秒数(長く止まるほど、玉の形が残る)
       seed: Math.random() * 100,
@@ -402,7 +425,6 @@ export function createExperience() {
         WHITE.clone().lerp(color, 0.3)
       );
     }
-    spawnBurst(p.x, p.y, 0, 0, 40);
     return s;
   }
   function glideStroke(s) {
@@ -429,6 +451,7 @@ export function createExperience() {
     s.active = false;
     s.gliding = 0;
     s.sink = false;
+    s.plunge = false;
     s.ended = performance.now();
     // 抜きをすぼめるので、終わりから endLen の範囲を作り直す。速く離したら長く鋭く(払い)、ゆっくりなら短くまるく(止め)
     s.endLen = LINE_CAP + HARAI_LEN * s.endFast;
@@ -467,15 +490,15 @@ export function createExperience() {
         h = dt / steps,
         k = SPRING_W * SPRING_W,
         c = 2 * SPRING_DAMP * SPRING_W;
-      const floorTop = FLOOR_REST_Y; // 玉の底が床に着く高さ(定数)
+      const floorTop = FLOOR_Y + (FLOOR_REST_Y - FLOOR_Y) * Math.max(1, s.ballK); // 玉の底が床に着く高さ(ふくらんだ玉は、そのぶん高い所で止まる)
       let hit = 0; // 床に当たった瞬間の、落ちる速さ
       for (let i = 0; i < steps; i++) {
         if (s.sink) {
           // 水の中: 強い抵抗で、すぐ遅くなる
           const dr = Math.exp(-WATER_DRAG * h);
-          s.mv.y = (s.mv.y - GRAVITY * 0.2 * h) * dr;
+          s.mv.y *= dr; // 重力は掛けない(進む向きが変わらず、線がまっすぐのまま遅くなる)
           s.mv.x *= dr;
-        } else if (s.mode === 'fall') {
+        } else if (s.mode === 'fall' || s.plunge) {
           // 落下: 重力だけ(指はもう離れている)
           s.mv.y -= GRAVITY * h;
           s.mv.x *= Math.exp(-0.6 * h);
@@ -490,9 +513,15 @@ export function createExperience() {
         }
         s.pos.x += s.mv.x * h;
         s.pos.y += s.mv.y * h;
-        if (s.pos.y < floorTop && !s.sink) {
+        if (s.plunge) {
+          // 落ちた線は、止まらずに水面を突き抜ける。水の抵抗は、線が水面より下へ入ってから効かせる(手前で折れないように)
+          if (!s.sink && s.pos.y < FLOOR_Y) {
+            s.sink = true;
+            s.sinkT0 = now;
+          }
+        } else if (s.pos.y < floorTop && !s.sink) {
           if (s.mv.y < 0) hit = Math.max(hit, -s.mv.y);
-          if (s.mode === 'fall') s.sink = true; // 落ちた線は、止まらずに水面を突き抜ける
+          if (s.mode === 'fall') s.plunge = true;
           else {
             // 指で押し付けたときは、床より下へは行かない
             s.pos.y = floorTop;
@@ -505,7 +534,7 @@ export function createExperience() {
         splash(s, hit, 1);
         s.mode = 'splat';
         s.splatT0 = now;
-        s.sinkT0 = now; // 線は終わらず、水の中を進み続ける
+        s.sinkT0 = now; // 線は終わらず、水の中を進み続ける(水に入った時刻は、入った時に更新する)
       } else if (hit > PRESS_MIN && now - s.lastHit > 140) {
         // 指で床へ押し付けた: 玉はつぶれて、小さくはねる(玉は残る)
         s.lastHit = now;
@@ -516,6 +545,7 @@ export function createExperience() {
       const speed = s.vel.length();
       s.speed += (speed - s.speed) * Math.min(1, dt * 15);
       // 止まっている時間: 遅いあいだ増え、動くとすぐ減る。止まっている間は、玉の輪郭に粒を置いていく
+      if (s.plunge && !s.sink && now - s.sinkT0 > 1500) endStroke(s, false); // 水面へ届かなかった(安全のため)
       if (s.sink && (now - s.sinkT0 > SINK_TIME * 1000 || s.pos.y < FLOOR_Y - SINK_MAX || Math.hypot(s.mv.x, s.mv.y) < SINK_STOP)) endStroke(s, false); // 水の中で止まった
       if (s.mode === null && !s.sink && s.speed < DWELL_SPEED) s.dwell = Math.min(4, s.dwell + dt);
       else s.dwell = Math.max(0, s.dwell - dt * 3);
@@ -529,6 +559,15 @@ export function createExperience() {
       s.prevSp = s.speed;
       const bwF = Math.max(BRUSH_THIN, bwT * (1 - BRUSH_ACC_THIN * smooth(acc))); // 細くなっても、セーバーの太さより下へは行かない
       s.bw += (bwF - s.bw) * Math.min(1, dt * (bwF < s.bw ? BRUSH_FLICK : BRUSH_FOLLOW));
+      if (s.mode === 'fall' || s.plunge) s.bw = BRUSH_THIN; // 落ちて水へ突き抜ける線は、一定の細さのまま(速さのゆれで幅がガタつかないように)
+      // 軌跡の輪: 速いと細く(すぐ)、長く止まると大きく(ゆっくり)。玉もそれに合わせて、止まると少しふくらむ
+      const dwellT = smooth(clamp01((s.dwell - 0.3) / 2.5));
+      const dwellKT = 1 + (TRAIL_DWELL_K - 1) * dwellT;
+      const fastKT = 1 - (1 - TRAIL_FAST_K) * smooth(clamp01(fast * 1.5));
+      const trailT = dwellKT * fastKT;
+      s.dwellK += (dwellKT - s.dwellK) * Math.min(1, dt * (dwellKT < s.dwellK ? TRAIL_SHRINK : TRAIL_GROW));
+      s.trailK += (trailT - s.trailK) * Math.min(1, dt * (trailT < s.trailK ? TRAIL_SHRINK : TRAIL_GROW));
+      s.ballK += (1 + (BALL_DWELL_K - 1) * dwellT - 0.12 * fast - s.ballK) * Math.min(1, dt * 4);
       s.tailLen += (TAIL_MIN + (TAIL_MAX - TAIL_MIN) * Math.min(1, fast * 2) - s.tailLen) * Math.min(1, dt * 4); // 速いほど尾が伸びる
 
       const last = s.pts[s.pts.length - 1];
@@ -553,11 +592,14 @@ export function createExperience() {
           spawnSmoke(s, last.x, last.y, s.pos.x, s.pos.y, n, slow, now, last.c + d);
         }
       }
-      if (!s.sink && s.speed > FAST && now - s.lastBurst > 160) {
+      if (!s.sink && acc > STRIKE_ACC && s.speed > STRIKE_MIN_SPEED && now - s.lastBurst > STRIKE_GAP) {
         s.lastBurst = now;
-        burst(s, speed);
-      } // グオ
-      if (!s.sink) emitTail(s, speed, dt);
+        strike(s, acc, now); // ギュイン: はじいた瞬間の円錐状の衝撃
+      }
+      if (!s.sink) {
+        emitTail(s, speed, dt);
+        emitWake(s, dt); // ぶぉっ: 玉のふちから後ろへ流れる航跡
+      }
       if (s.mode === 'rise') {
         // 浮かびながら、雲のようにもくもくと煙をふくらませる
         const kk = clamp01((now - s.riseT0) / 1000 / RISE_TIME);
@@ -570,20 +612,6 @@ export function createExperience() {
           addResidue(s.pos.x + Math.cos(a) * rr, s.pos.y + Math.sin(a) * rr, Math.cos(a) * o, Math.sin(a) * o + 0.6, now, s.sourceId, s.tint, 1);
         }
       }
-      if (!s.sink && speed > 3 && Math.random() < dt * 8 * Math.min(1, speed / FAST + 0.2)) {
-        // 尾の中を流れる小さな流星
-        const a = Math.random() * Math.PI * 2,
-          r = HEAD_R * (0.4 + Math.random() * 0.9);
-        frags.push({
-          sourceId: s.sourceId,
-          x: s.pos.x + Math.cos(a) * r,
-          y: s.pos.y + Math.sin(a) * r,
-          vx: s.vel.x * 0.3,
-          vy: s.vel.y * 0.3,
-          age: 0,
-          life: 0.3 + Math.random() * 0.4,
-        });
-      }
     } else if (s.swell > 0 && s.mode !== 'splat') {
       s.swell = Math.max(0, s.swell - dt * 1.6); // 離すと尾がすっと縮む
     }
@@ -591,7 +619,7 @@ export function createExperience() {
     if (s.marker) {
       s.size = sizeAt(s.pos.y);
       s.marker.position.set(s.pos.x, s.pos.y, zAt());
-      s.marker.scale.setScalar(s.size);
+      s.marker.scale.setScalar(s.size * s.ballK);
       if (s.active && s.speed > 0.5) {
         // 進む向きへ回す(角度の折り返しに注意して、なめらかに追いかける)
         let da = Math.atan2(s.vel.y, s.vel.x) - s.heading;
@@ -622,24 +650,6 @@ export function createExperience() {
           s.swell = 0;
         }
       }
-      if (s.active && !s.sink && s.speed > 1) {
-        // 半円の両端から、後ろへ流れる粒の筋をこぼす。置き去りになって薄れるので、尾の両側へ自然につながる
-        const n = Math.min(6, Math.floor(s.speed * dt * 6 + Math.random()));
-        for (const side of [-1, 1]) {
-          for (let j = 0; j < n; j++) {
-            const a = s.heading + side * (Math.PI * 0.5 + (Math.random() - 0.5) * 0.25);
-            const r = AVOID_R * s.size * (1 + Math.random() * Math.random() * 0.15);
-            spawnParticle(
-              s.pos.x + Math.cos(a) * r,
-              s.pos.y + Math.sin(a) * r,
-              (Math.random() - 0.5) * 0.15,
-              (Math.random() - 0.5) * 0.15,
-              0.5 + Math.random() * 0.6,
-              0
-            );
-          }
-        }
-      }
       s.marker.children.forEach((m) => {
         m.material.opacity = s.swell * lightAt(s.pos.y);
       });
@@ -658,8 +668,22 @@ export function createExperience() {
     const pos = s.mesh.geometry.attributes.position.array;
     const bornA = s.mesh.geometry.attributes.aBorn.array,
       bA = s.mesh.geometry.attributes.aB.array;
-    for (let i = Math.max(0, s.lineFrom - 1); i < n; i++) {
+    // 鋭く折り返す所は、帯の幅を 0 へ絞る(向きが不安定になって、棒や板が突き出さないように)。前後の絞りとなめらかに平均する
+    const turnAt = (j) => {
+      if (j < 2 || j > n - 3) return 1; // 両端は絞らない
+      const ax = pts[j].x - pts[j - 2].x,
+        ay = pts[j].y - pts[j - 2].y,
+        bx = pts[j + 2].x - pts[j].x,
+        by = pts[j + 2].y - pts[j].y;
+      const la = Math.hypot(ax, ay),
+        lb = Math.hypot(bx, by);
+      if (la < 1e-4 || lb < 1e-4) return 1;
+      const c = (ax * bx + ay * by) / (la * lb);
+      return smooth(clamp01((c + 0.2) / 0.8));
+    };
+    for (let i = Math.max(0, s.lineFrom - 3); i < n; i++) {
       const { nx, ny } = normalAt(pts, i);
+      const pinch = (turnAt(i - 1) + 2 * turnAt(i) + turnAt(i + 1)) / 4;
       const p0 = pts[i],
         endC = pts[n - 1].c;
       const roundCap = (x) => Math.sqrt(Math.max(0, 1 - (1 - Math.min(1, x)) ** 2)); // 円の形にすぼめる
@@ -681,7 +705,7 @@ export function createExperience() {
       }
       let bw = p.bw; // 筆の太さも、位置と同じくなめらかに平均する(段がつかないように)
       if (i >= 2 && i <= n - 3) bw = (pts[i - 2].bw + 2 * pts[i - 1].bw + 3 * p.bw + 2 * pts[i + 1].bw + pts[i + 2].bw) / 9;
-      const w = ENGRAVE_GLOW * sizeAt(p.y) * taper * bw;
+      const w = ENGRAVE_GLOW * sizeAt(p.y) * taper * bw * pinch;
       pos[k] = cx + nx * w;
       pos[k + 1] = cy + ny * w;
       pos[k + 2] = 0;
@@ -884,20 +908,106 @@ export function createExperience() {
       );
     }
   }
-  function spawnBurst(x, y, vx, vy, n) {
-    // 全方向へ一気に飛ぶ粒
+  // --- 速い draw のエフェクト(床への衝撃と同じ質感: 飛んで、遅くなった粒は煙の渦に溶けていく) ---
+  const crowdK = () => Math.max(0.3, 1 / (1 + active.size * 0.05)); // 人が多いほど、1 人あたりの量を減らす
+  // ぶぉっ: 玉のふちの左右から、後ろ・外へ流れる粒(V 字の航跡)。速いほど多く、長く伸びる
+  function emitWake(s, dt) {
+    const fastK = clamp01((s.speed - WAKE_MIN) / (FAST - WAKE_MIN));
+    if (fastK <= 0.02) return;
+    const n = Math.floor(dt * WAKE_RATE * Math.pow(fastK, 1.3) * crowdK() + Math.random());
+    if (!n) return;
+    const sp = s.speed || 1,
+      hx = s.vel.x / sp,
+      hy = s.vel.y / sp,
+      nx = -hy,
+      ny = hx;
+    const R = AVOID_R * s.size * s.ballK * 0.92;
     for (let j = 0; j < n; j++) {
-      const a = Math.random() * Math.PI * 2,
-        r = 0.4 + Math.random() * 3.5,
-        k = 0.4 * Math.random();
+      const side = Math.random() < 0.5 ? -1 : 1,
+        back = Math.random(),
+        off = R * (0.85 + Math.random() * 0.4),
+        out = (1.0 + Math.random() * 3.0) * (0.4 + fastK), // 外へ開く速さ
+        drift = sp * (0.05 + Math.random() * 0.17); // 後ろへ流れる速さ
       spawnParticle(
-        x,
-        y,
-        vx * k + Math.cos(a) * r,
-        vy * k + Math.sin(a) * r,
-        0.5 + Math.random() * 0.9,
-        Math.random() < 0.5 ? 1 : 0
+        s.pos.x + nx * side * off - hx * R * back * 1.1,
+        s.pos.y + ny * side * off - hy * R * back * 1.1,
+        nx * side * out - hx * drift + (Math.random() - 0.5) * 0.3,
+        ny * side * out - hy * drift + (Math.random() - 0.5) * 0.3,
+        0.7 + Math.random() * 1.1,
+        0,
+        WAKE_GRAV
       );
+    }
+  }
+  // ギュイン: はじいた瞬間、後ろへ開く円錐状に粒が噴き出し、背景の流体とまわりの煙が左右へ割れ、画面がわずかに揺れる
+  function strike(s, acc, now) {
+    const sp = s.speed || 1,
+      hx = s.vel.x / sp,
+      hy = s.vel.y / sp;
+    const R = AVOID_R * s.size * s.ballK;
+    const n = Math.floor(STRIKE_N * (0.5 + 0.5 * acc) * crowdK());
+    for (let j = 0; j < n; j++) {
+      const ang = (0.2 + Math.random() * 0.95) * (Math.random() < 0.5 ? -1 : 1), // 真後ろから左右へ開く角度
+        c = Math.cos(ang),
+        sn = Math.sin(ang),
+        dx = -hx * c + hy * sn, // 後ろ向きの単位ベクトルを回す
+        dy = -hx * sn - hy * c,
+        v = (3 + Math.random() * Math.random() * 12) * (0.5 + acc);
+      spawnParticle(
+        s.pos.x + dx * R * (0.9 + Math.random() * 0.25),
+        s.pos.y + dy * R * (0.9 + Math.random() * 0.25),
+        dx * v + hx * sp * 0.12,
+        dy * v + hy * sp * 0.12,
+        0.8 + Math.random() * 1.0,
+        0,
+        WAKE_GRAV
+      );
+    }
+    bursts.push({ x: s.pos.x, y: s.pos.y, hx, hy, age: 0, s: 0.6 + 0.6 * acc });
+    wakePush(s, now, 3);
+    cam.ev += 0.7 * acc * crowdK(); // 画面がわずかに揺れる
+    soundTick(s.pos.y / WORLD_H + 0.5);
+  }
+  // 速い玉の前と横の煙を、進む向きに垂直へ押し出す(軌跡の両側の煙がぐっと割れて広がる)
+  function wakePush(s, now, boost = 1) {
+    const fastK = clamp01((s.speed - PUSH_MIN) / (FAST - PUSH_MIN));
+    if (fastK <= 0.03 && boost <= 1) return;
+    if (!gridBuilt) buildGrid();
+    const sp = s.speed || 1,
+      hx = s.vel.x / sp,
+      hy = s.vel.y / sp,
+      nx = -hy,
+      ny = hx;
+    const Rw = AVOID_R * s.size * PUSH_R * (boost > 1 ? 1.25 : 1),
+      amp = Math.max(fastK, boost > 1 ? 0.6 : 0) * boost;
+    const cx0 = Math.max(0, Math.floor((s.pos.x - Rw + worldW / 2) / GRID) + 1),
+      cx1 = Math.min(gridW - 1, Math.floor((s.pos.x + Rw + worldW / 2) / GRID) + 1),
+      cy0 = Math.max(0, Math.floor((s.pos.y - Rw + WORLD_H / 2) / GRID) + 1),
+      cy1 = Math.min(gridH - 1, Math.floor((s.pos.y + Rw + WORLD_H / 2) / GRID) + 1);
+    for (let cy = cy0; cy <= cy1; cy++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const c = cy * gridW + cx;
+        for (let j = gridStart[c]; j < gridStart[c + 1]; j++) {
+          const r = resRecs[gridItems[j]];
+          if (!r || r.dead || now - r.born < AVOID_GRACE) continue; // 自分の煙が湧いた直後は押さない
+          const dx = r.x - s.pos.x,
+            dy = r.y - s.pos.y,
+            along = dx * hx + dy * hy,
+            across = dx * nx + dy * ny,
+            ac = Math.abs(across);
+          if (ac > Rw || along < -Rw * 0.4 || along > Rw * 1.1) continue;
+          const f = 1 - ac / Rw,
+            kick = f * f * amp * (0.5 + Math.random() * 0.8),
+            sg = across >= 0 ? 1 : -1;
+          r.vx += (nx * sg * 1.1 + hx * 0.5) * kick;
+          r.vy += (ny * sg * 1.1 + hy * 0.5) * kick;
+          r.wake = now;
+          if (!r.moving) {
+            r.moving = true;
+            settling.push(r);
+          }
+        }
+      }
     }
   }
   // 床に落ちた: 玉の粒が冠のように外へ・上へ飛び散り、遅くなった粒は煙と同じ渦に乗って流れる。煙が床を這い、
@@ -1282,8 +1392,8 @@ export function createExperience() {
   // 止まっている間、玉の輪郭に粒を置いていく(押しのけの穴のふちと同じ位置なので、押し戻されない)
   function emitRim(s, dt, now) {
     const k = smooth(clamp01((s.dwell - 0.25) / 1.5)),
-      R = AVOID_R * s.size,
-      n = Math.floor(dt * DWELL_RATE * k + Math.random());
+      R = AVOID_R * s.size * s.trailK,
+      n = Math.floor(dt * DWELL_RATE * k * s.dwellK * s.dwellK + Math.random()); // 輪が大きいほど、粒も多く
     for (let j = 0; j < n; j++) {
       const { a, lam } = rimAngle(),
         r = R * (1 + 0.1 * Math.random()),
@@ -1295,8 +1405,8 @@ export function createExperience() {
   function depositBall(s) {
     const k = smooth(clamp01((s.dwell - 0.3) / 2.2));
     if (k < 0.05) return;
-    const n = Math.floor(BALL_N * k),
-      R = AVOID_R * s.size * 0.97,
+    const n = Math.floor(BALL_N * k * s.dwellK * s.dwellK),
+      R = AVOID_R * s.size * s.trailK * 0.97,
       now = performance.now();
     for (let j = 0; j < n; j++) {
       const a = Math.random() * Math.PI * 2,
@@ -1408,7 +1518,7 @@ export function createExperience() {
     let pushed = 0;
     const hx = s.pos.x,
       hy = s.pos.y,
-      R = AVOID_R * s.size,
+      R = AVOID_R * s.size * s.trailK,
       R2 = R * R;
     const cx0 = Math.max(0, Math.floor((hx - R + worldW / 2) / GRID) + 1),
       cx1 = Math.min(gridW - 1, Math.floor((hx + R + worldW / 2) / GRID) + 1);
@@ -1448,59 +1558,11 @@ export function createExperience() {
     return pushed; // 押しのけた粒の数(ザラザラ音の大きさに使う)
   }
 
-  // --- 5. 分裂(グオ): 破片が飛び、小さな粒の尾を引いて消える(何も残さない) ---
-  const frags = []; // 飛んでいる途中の破片
+  // 尾の描画で使う作業用の変数
   const m4 = new THREE.Matrix4(),
     q4 = new THREE.Quaternion(),
     sc = new THREE.Vector3(),
     ps = new THREE.Vector3();
-  function burst(s, speed) {
-    soundTick(s.pos.y / WORLD_H + 0.5);
-    const dx = s.vel.x / speed,
-      dy = s.vel.y / speed;
-    const n = 3 + Math.floor(Math.random() * 4);
-    for (let j = 0; j < n; j++) {
-      const a = (Math.random() - 0.5) * 1.4; // 進行方向から少し広がる
-      const v = speed * (0.25 + Math.random() * 0.35);
-      const ex = dx * Math.cos(a) - dy * Math.sin(a),
-        ey = dx * Math.sin(a) + dy * Math.cos(a);
-      frags.push({
-        sourceId: s.sourceId,
-        x: s.pos.x,
-        y: s.pos.y,
-        vx: ex * v,
-        vy: ey * v,
-        age: 0,
-        life: 0.4 + Math.random() * 0.6,
-      });
-    }
-    spawnBurst(s.pos.x, s.pos.y, s.vel.x, s.vel.y, 90);
-  }
-  function updateFragments(dt) {
-    const drag = Math.exp(-3 * dt);
-    for (let i = frags.length - 1; i >= 0; i--) {
-      const f = frags[i];
-      f.vx *= drag;
-      f.vy *= drag;
-      f.x += f.vx * dt;
-      f.y += f.vy * dt;
-      f.age += dt;
-      for (let j = 0; j < 3; j++) {
-        // 破片の小さな尾
-        spawnParticle(
-          f.x,
-          f.y,
-          (Math.random() - 0.5) * 0.3,
-          (Math.random() - 0.5) * 0.3,
-          0.4 + Math.random() * 0.6,
-          Math.random() < 0.6 ? 1 : 0
-        );
-      }
-      if (f.age >= f.life) {
-        frags.splice(i, 1);
-      }
-    }
-  }
 
   // --- 背景の流体(全員で共有する。GPU で 15 万粒。彗星が近くを通ると巻き込まれ、光る) ---
   const field = createFluidField({ renderer, PR, dotTex, LIME, worldW });
@@ -1521,7 +1583,6 @@ export function createExperience() {
       strokes.splice(i, 1);
     }
     active.delete(sourceId);
-    for (let i = frags.length - 1; i >= 0; i--) if (frags[i].sourceId === sourceId) frags.splice(i, 1);
 
     const now = performance.now();
     const keptRes = resRecs.filter((r) => r.sourceId !== sourceId);
@@ -1726,8 +1787,15 @@ export function createExperience() {
     }
     gridBuilt = false; // マス目は、押しのける必要があるフレームだけ作り直す
     let pushed = 0;
-    for (const s of strokes) if (s.active) pushed += avoidHead(s, now);
-    updateFragments(sdt);
+    let pushN = 0;
+    for (const s of strokes) {
+      if (!s.active) continue;
+      pushed += avoidHead(s, now);
+      if (!s.sink && s.speed > PUSH_MIN && pushN < 8) {
+        wakePush(s, now); // 速い玉は、まわりの煙を左右へ割る(処理が重くならないよう、1 フレームに 8 人まで)
+        pushN++;
+      }
+    }
     updateResidue(now, sdt, t);
     const heads = [];
     for (const s of strokes) if (s.marker && heads.length < 64) heads.push(s);
@@ -1752,7 +1820,12 @@ export function createExperience() {
       }
       const f = (1 - b.age / 0.35) * b.s;
       for (const side of [-1, 1]) {
-        fieldHeads.push({ pos: { x: b.x + side * (0.4 + b.age * 6), y: FLOOR_Y + 0.5 }, vel: { x: side * 12 * f, y: 3 * f } });
+        if (b.hx !== undefined) {
+          // 空中の衝撃: 進む向きの左右へ、背景の流体を割る
+          const nx = -b.hy * side,
+            ny = b.hx * side;
+          fieldHeads.push({ pos: { x: b.x + nx * (0.5 + b.age * 5), y: b.y + ny * (0.5 + b.age * 5) }, vel: { x: (nx * 14 + b.hx * 4) * f, y: (ny * 14 + b.hy * 4) * f } });
+        } else fieldHeads.push({ pos: { x: b.x + side * (0.4 + b.age * 6), y: FLOOR_Y + 0.5 }, vel: { x: side * 12 * f, y: 3 * f } });
       }
     }
     for (const h of heads) if (fieldHeads.length < 60) fieldHeads.push(h);

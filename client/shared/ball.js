@@ -33,11 +33,11 @@ const VERT = /* glsl */ `
       sin(w.y * 2.3 + uT * 0.7 + aPh * 0.15) + sin(w.z * 3.1 - uT * 0.5),
       sin(w.z * 2.1 + uT * 0.6) + sin(w.x * 3.3 + uT * 0.45 + aPh * 0.15),
       sin(w.x * 2.5 - uT * 0.65) + sin(w.y * 2.9 + uT * 0.55));
-    w = normalize(w + 0.2 * fl);
+    w = normalize(w + 0.09 * fl); // 流れは控えめに(輪郭ははっきり球のまま)
     // 止まっているほど、体がゆっくり大きくうねる(生き物のように)。息をするように全体も膨らんだり縮んだりする
-    float lobe = (0.1 + 0.09 * uIdle) * sin(dot(w, vec3(0.8, 0.5, 0.3)) * 2.4 + uT * 0.9) * sin(dot(w, vec3(-0.3, 0.7, 0.6)) * 2.0 - uT * 0.6);
+    float lobe = (0.05 + 0.05 * uIdle) * sin(dot(w, vec3(0.8, 0.5, 0.3)) * 2.4 + uT * 0.9) * sin(dot(w, vec3(-0.3, 0.7, 0.6)) * 2.0 - uT * 0.6);
     float breath = 0.045 * uIdle * (sin(uT * 1.1) + 0.4 * sin(uT * 2.3 + 1.0));
-    float amp = 0.1 + 0.12 * uFast; // 表面のゆらぎ
+    float amp = 0.05 + 0.1 * uFast; // 表面のゆらぎ
     float n = 1.0 + breath + lobe + amp * (0.6 * sin(uT * aSp + aPh + w.x * 3.1) + 0.4 * sin(uT * 1.9 * aSp - aPh * 1.3 + w.y * 4.3));
     // はぐれ粒: 表面からふわっと外へ流れ出て、薄れて、また戻る(ふちから散る粒)
     float cyc = fract(uT * (0.06 + 0.05 * aSp) + aPh * 0.159);
@@ -53,7 +53,12 @@ const VERT = /* glsl */ `
     float sb = 0.5 - 0.5 * dot(w.xy, sd);
     vec2 sway = sd * sl * uR * 0.3 * aLag * (0.3 + 1.2 * sb) * uIdle;
     // 疑似パース: 手前の粒は外へ、奥の粒は内へ。回すと視差が出て、平行投影でも球に見える
-    vec3 p = vec3(w.xy * r * (1.0 + 0.18 * w.z) - uHead * (trail + squash) - sway, w.z * r);
+    vec3 p = vec3(w.xy * r * (1.0 + 0.3 * w.z) - uHead * (trail + squash) - sway, w.z * r);
+    // 速いほど、進む向きに垂直な幅が細くなる(涙形に引き締まる)
+    if (dot(uHead, uHead) > 0.01) {
+      vec2 perp = vec2(-uHead.y, uHead.x);
+      p.xy = uHead * dot(p.xy, uHead) + perp * dot(p.xy, perp) * (1.0 - 0.28 * uFast);
+    }
     // 浮かんでほどける: 殻が広がって、粒が上へ昇る
     p.xy *= 1.0 + uDissolve * (0.6 + 0.9 * aSeed);
     p.y += uDissolve * uR * (0.3 + 1.4 * aLag);
@@ -68,14 +73,14 @@ const VERT = /* glsl */ `
     vec3 hv = normalize(uLight + vec3(0.0, 0.0, 1.0));
     float spec = pow(max(0.0, dot(w, hv)), 28.0);
     float zf = smoothstep(-1.0, 1.0, w.z);
-    float depth = mix(0.12, 1.0, smoothstep(-0.9, 0.6, w.z)); // 奥の粒はうっすら透けて見える(手前に隠れて暗い)
+    float depth = mix(0.16, 1.0, smoothstep(-0.9, 0.6, w.z)); // 奥の粒はうっすら透けて見える(手前に隠れて暗い)
     float front = smoothstep(0.0, 1.0, w.z); // 手前(見ている側)ほど明るい
     float b = (0.05 + 0.8 * diff + 0.5 * front + 0.45 * rim + 1.1 * spec) * depth * (0.4 + 0.6 * aRad) * (1.0 - 0.6 * aLag * uFast * behind);
     b *= 0.55 + 0.9 * clump; // 粒が集まった塊は明るく、まばらな所は暗い
     b *= mix(1.0, 1.3 * stray, aStray);
     b *= 1.0 - uDissolve; // ほどけるほど薄れる
     vCol = uColor * b * uGain * (0.7 + 0.6 * aSeed);
-    float ps = uPx * (0.75 + 0.5 * aSeed) * (0.75 + 0.5 * diff) * (0.8 + 0.4 * zf) * (0.9 + 0.25 * clump); // 光の当たる粒・手前の粒は少し大きく
+    float ps = uPx * (0.75 + 0.5 * aSeed) * (0.7 + 0.5 * diff) * (0.65 + 0.7 * zf) * (0.9 + 0.25 * clump); // 光の当たる粒・手前の粒は少し大きく
     float spark = step(0.9, aSeed); // 約 1 割は大きくきらめく粒(細かい粒の中に混ぜて、粒らしさを出す)
     ps *= (1.0 + 1.2 * spark) * (1.0 + 0.7 * uDissolve);
     gl_PointSize = max(ps, 1.0);
@@ -94,7 +99,9 @@ const FRAG = /* glsl */ `
   }
 `;
 
-export function createBall({ color, dotTex, PR = 1, radius = 0.5, count = 22000 }) {
+const BALL_N = Number(new URLSearchParams(location.search).get('balln')) || 32000; // 玉の粒の数。重いときは ?balln=20000 などで下げる
+
+export function createBall({ color, dotTex, PR = 1, radius = 0.5, count = BALL_N }) {
   const R = radius;
   const group = new THREE.Group();
 
@@ -116,7 +123,8 @@ export function createBall({ color, dotTex, PR = 1, radius = 0.5, count = 22000 
       y = yy + (Math.random() - 0.5) * 0.04,
       z = Math.sin(th) * rr + (Math.random() - 0.5) * 0.04;
     strayA[i] = Math.random() < 0.04 ? 1 : 0;
-    rad[i] = strayA[i] ? 1 : Math.pow(Math.random(), 0.18); // 殻を薄く: 粒を表面に集めて、ふちを締める
+    // 点群の球: 粒の約 88% は表面の薄い殻に集め(表面をスキャンしたような密度)、残りは内側にまばらに
+    rad[i] = strayA[i] ? 1 : Math.random() < 0.88 ? 1 - Math.random() * Math.random() * 0.07 : 0.2 + 0.75 * Math.pow(Math.random(), 0.7);
     const l = Math.hypot(x, y, z) || 1;
     dir.set([x / l, y / l, z / l], i * 3);
     lag[i] = Math.pow(Math.random(), 1.6);
@@ -148,7 +156,7 @@ export function createBall({ color, dotTex, PR = 1, radius = 0.5, count = 22000 
       uT: { value: 0 },
       uR: { value: R },
       uPx: { value: 0.75 * PR },
-      uGain: { value: 0.5 }, // 粒の数が増えた分、1 粒を暗くする(加算合成で白飛びさせない)
+      uGain: { value: 0.5 * (22000 / count) * 0.9 }, // 粒の数が増えた分、1 粒を暗くする(加算合成で白飛びさせない)
       uColor: { value: new THREE.Vector3(base.r, base.g, base.b) },
       uLight: { value: LIGHT },
       uOpacity: { value: 1 },
@@ -222,7 +230,7 @@ export function createBall({ color, dotTex, PR = 1, radius = 0.5, count = 22000 
     u.uRise.value = Math.max(0, Math.min(1, vy / 14));
     u.uT.value = t;
     u.uOpacity.value = mat.opacity;
-    u.uPx.value = Math.max(0.45, Math.min(1.2, 0.55 * Math.sqrt(size))) * PR;
+    u.uPx.value = Math.max(0.4, Math.min(1.05, 0.5 * Math.sqrt(size))) * PR;
   }
 
   // ほどける度合い(0..1)と、床に押し付けられる度合い(0..1)
