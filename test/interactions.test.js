@@ -23,10 +23,18 @@ function sceneHarness() {
       createElement: () => ({ getContext: () => ({ beginPath() {}, arc() {}, fill() {}, fillRect() {}, createRadialGradient: () => ({ addColorStop() {} }), createLinearGradient: () => ({ addColorStop() {} }) }) })
     },
     devicePixelRatio: 1, innerWidth: 500, innerHeight: 1000,
-    addEventListener() {}, performance, Math, Float32Array, Uint16Array
+    location: { search: '' }, URLSearchParams,
+    addEventListener() {}, performance, Math, Float32Array, Uint16Array,
+    // GPU 依存のもの(ポストプロセスと GPU 流体)は、この擬似環境では何もしない代用品に置き換える
+    EffectComposer: class { constructor() { this.passes = []; } addPass(p) { this.passes.push(p); } setSize() {} render() {} },
+    RenderPass: class {}, OutputPass: class {}, UnrealBloomPass: class { constructor(_, strength) { this.strength = strength; } },
+    createFluidField: () => ({ points: new THREE.Object3D(), update() {}, reset() {} }),
+    createWake: () => ({ points: new THREE.Object3D(), update() {}, reset() {} })
   });
-  const source = fs.readFileSync(new URL('../client/shared/experience.js', import.meta.url), 'utf8')
-    .replace("import * as THREE from 'three';", '').replace('export function', 'function');
+  // import 行はすべて外す。球(ball.js)は THREE だけで動くので、本物を同じ文脈に読み込む
+  const strip = (file) => fs.readFileSync(new URL(file, import.meta.url), 'utf8')
+    .replace(/^import .*$/gm, '').replace(/^export function/gm, 'function');
+  const source = strip('../client/shared/ball.js') + '\n' + strip('../client/shared/experience.js');
   const experience = vm.runInContext(source + '\ncreateExperience()', context);
   return { experience, scene, tick: () => loop() };
 }
@@ -168,7 +176,7 @@ test('input gives local feedback, sends connected events once, and never subscri
     window: { isSecureContext: false, addEventListener() {} }, performance
   });
   const source = fs.readFileSync(new URL('../client/shared/input.js', import.meta.url), 'utf8')
-    .replace("import { createPad } from './pad.js';", '');
+    .replace(/^import .*$/gm, '');
   vm.runInContext(source, context);
   element('start').handlers.click();
   const canvas = element('canvas');
