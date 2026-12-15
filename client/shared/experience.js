@@ -17,7 +17,8 @@ export function createExperience() {
   // ---------- Scene ----------
   const WORLD_H = 10; // ワールドの高さ(横幅は画面比率で決まる)
   const renderer = new THREE.WebGLRenderer({ antialias: true });
-  const PR = Math.min(devicePixelRatio, 2);
+  // 描画解像度は常に 2 倍(スーパーサンプリング)。1 ピクセル以下の細かい粒を、縮小でなめらかに混ぜて「すりつぶした」細かさにする。重い機材は ?pr=1.5 や ?pr=1 で下げる
+  const PR = Number(new URLSearchParams(location.search).get('pr')) || 2;
   renderer.setPixelRatio(PR);
   document.body.appendChild(renderer.domElement);
 
@@ -35,7 +36,7 @@ export function createExperience() {
   let composer = null,
     bloomPass = null;
   if (BLOOM_ON) {
-    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: PR >= 2 ? 0 : 4 });
     composer = new EffectComposer(renderer, rt);
     composer.addPass(new RenderPass(scene, camera));
     bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD);
@@ -134,20 +135,6 @@ export function createExperience() {
     strokeTotal = 0;
 
   // 光と粒のテクスチャ
-  const glowTex = (() => {
-    // 中心が明るく、外へぼける円
-    const c = document.createElement('canvas');
-    c.width = c.height = 128;
-    const g = c.getContext('2d');
-    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-    grad.addColorStop(0, 'rgba(255,255,255,1)');
-    grad.addColorStop(0.15, 'rgba(255,255,255,0.55)');
-    grad.addColorStop(0.45, 'rgba(255,255,255,0.12)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 128, 128);
-    return new THREE.CanvasTexture(c);
-  })();
   const dotTex = (() => {
     // 粒を丸くするためのテクスチャ
     const c = document.createElement('canvas');
@@ -160,20 +147,6 @@ export function createExperience() {
     return new THREE.CanvasTexture(c);
   })();
 
-  const discTex = (() => {
-    // 中まで光で満たされ、ふちだけやわらかく消える円(煙をよけてあいた穴を満たす)
-    const c = document.createElement('canvas');
-    c.width = c.height = 128;
-    const g = c.getContext('2d');
-    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-    grad.addColorStop(0, 'rgba(255,255,255,1)');
-    grad.addColorStop(0.55, 'rgba(255,255,255,0.75)');
-    grad.addColorStop(0.85, 'rgba(255,255,255,0.45)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 128, 128);
-    return new THREE.CanvasTexture(c);
-  })();
   const softTex = (() => {
     // 尾の光の玉。中心から外へなだらかに消える
     const c = document.createElement('canvas');
@@ -240,58 +213,10 @@ export function createExperience() {
     tail.name = 'tail';
     tail.position.z = 0;
     tail.frustumCulled = false;
-    // 彗星の頭(comet-fire の写真): 光の塊。外側の光(その人の色を少し) + 白い光 + 真っ白な芯を重ねる
+    // 彗星の頭: 粒だけでできた 1 つの球(ball.js)。半径は煙があける穴 AVOID_R にぴったり合わせ、押しのけた粒が表面に重なるようにする
     const marker = new THREE.Group();
-    const glow = (c) =>
-      new THREE.Mesh(
-        haloGeo,
-        new THREE.MeshBasicMaterial({
-          map: glowTex,
-          color: c,
-          transparent: true,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        })
-      );
-    const halo = glow(WHITE.clone().lerp(color, 0.35));
-    const body = glow(WHITE.clone().multiplyScalar(0.9));
-    const core = glow(WHITE);
-    const disc = glow(WHITE.clone().lerp(color, 0.2).multiplyScalar(0.5));
-    disc.material.map = discTex;
-    disc.scale.setScalar(TAIL_W * 2); // 中の光の円。尾の付け根と同じ太さにして、境目を出さない
-    disc.position.z = 0;
-    body.scale.setScalar(HEAD_R * 3);
-    core.scale.setScalar(HEAD_R * 2);
-    // 頭の進む先にだけ見える、粒の半円。画面に煙がまだ無くても見えるように自分で持つ(煙を押しのけた粒はこれに重なる)
-    const ringPos = new Float32Array(RING_N * 3);
-    const ringCol = new Float32Array(RING_N * 3);
-    const ringGeo = new THREE.BufferGeometry();
-    ringGeo.setAttribute('position', new THREE.BufferAttribute(ringPos, 3));
-    ringGeo.setAttribute('color', new THREE.BufferAttribute(ringCol, 3));
-    const ring = new THREE.Points(
-      ringGeo,
-      new THREE.PointsMaterial({
-        color: WHITE.clone().lerp(color, 0.15),
-        vertexColors: true,
-        size: 1.4 * PR,
-        sizeAttenuation: false,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    ring.userData.seed = Array.from({ length: RING_N }, () => ({
-      a: (Math.random() - 0.5) * Math.PI * 1.12, // 進む向きを中心に、前側の半円(少しだけ横まで回り込む)
-      r: Math.random() * Math.random() * 0.18, // ふちから外側へのばらつき(内側には出さない)
-      ph: Math.random() * Math.PI * 2,
-      sp: 0.8 + Math.random() * 1.2, // ゆれる速さ
-    }));
-    // 3D の球(粒 + 毛)。芯の光は弱めて、球の陰影が見えるようにする
-    const ball = createBall({ color, dotTex, PR, radius: HEAD_R * 1.5 });
-    core.material.color.multiplyScalar(0.12);
-    body.material.color.multiplyScalar(0.18);
-    disc.material.color.multiplyScalar(0.2);
-    marker.add(halo, disc, body, core, ring, ball.points, ball.lines, ball.wire);
+    const ball = createBall({ color, dotTex, PR, radius: AVOID_R / 1.04 });
+    marker.add(ball.points);
     marker.position.set(p.x, p.y, 0.5);
     scene.add(mesh, tail, marker);
     const s = {
@@ -300,10 +225,6 @@ export function createExperience() {
       mesh,
       tail,
       marker,
-      halo,
-      body,
-      core,
-      ring,
       ball,
       hue: typeof hue === 'number' ? hue : 0.24,
       heading: 0,
@@ -366,7 +287,6 @@ export function createExperience() {
     if (!s.marker) return;
     scene.remove(s.marker);
     s.marker.children.forEach((m) => m.material.dispose());
-    s.ring.geometry.dispose();
     s.ball.dispose();
     s.marker = null;
   }
@@ -438,7 +358,6 @@ export function createExperience() {
           vy: s.vel.y * 0.3,
           age: 0,
           life: 0.3 + Math.random() * 0.4,
-          land: false,
         });
       }
     } else if (s.swell > 0) {
@@ -449,36 +368,13 @@ export function createExperience() {
       s.size = sizeAt(s.pos.y);
       s.marker.position.set(s.pos.x, s.pos.y, zAt(s.pos.y));
       s.marker.scale.setScalar(s.size);
-      const flicker = 0.95 + Math.random() * 0.1; // 光がわずかにゆらぐ
-      s.halo.scale.setScalar((HEAD_R * 4.5 + Math.min(1.2, s.speed * 0.04)) * flicker); // 速いほど外側の光が広がる(尾より張り出さない程度)
-      s.body.scale.setScalar(HEAD_R * 3 * flicker);
-      s.core.scale.setScalar(HEAD_R * 2 * (0.97 + Math.random() * 0.06));
       if (s.active && s.speed > 0.5) {
-        // 半円を進む向きへ回す(角度の折り返しに注意して、なめらかに追いかける)
+        // 進む向きへ回す(角度の折り返しに注意して、なめらかに追いかける)
         let da = Math.atan2(s.vel.y, s.vel.x) - s.heading;
         da = Math.atan2(Math.sin(da), Math.cos(da));
         s.heading += da * Math.min(1, dt * 10);
       }
       s.ball.update(dt, now * 0.001, s.vel.x, s.vel.y, s.speed, Math.min(1, s.speed / FAST), s.size);
-      s.ring.rotation.z = s.heading;
-      const rp = s.ring.geometry.attributes.position.array,
-        rc = s.ring.geometry.attributes.color.array,
-        tt = now * 0.001;
-      s.ring.userData.seed.forEach((q, i) => {
-        // 粒がふちに沿って少しゆれ、息をするようにふくらむ
-        const a = q.a + 0.06 * Math.sin(tt * q.sp + q.ph),
-          r = AVOID_R * (1 + q.r + 0.04 * Math.sin(tt * 2 + q.ph));
-        rp[i * 3] = Math.cos(a) * r;
-        rp[i * 3 + 1] = Math.sin(a) * r;
-        rp[i * 3 + 2] = 0.05;
-        const end = Math.PI * 0.56; // 半円の端(約100°)。60° あたりから、なだらかに消していく
-        rc[i * 3] =
-          rc[i * 3 + 1] =
-          rc[i * 3 + 2] =
-            smooth(Math.min(1, Math.max(0, (end - Math.abs(a)) / (Math.PI * 0.22))));
-      });
-      s.ring.geometry.attributes.position.needsUpdate = true;
-      s.ring.geometry.attributes.color.needsUpdate = true;
       if (s.active && s.speed > 1) {
         // 半円の両端から、後ろへ流れる粒の筋をこぼす。置き去りになって薄れるので、尾の両側へ自然につながる
         const n = Math.min(6, Math.floor(s.speed * dt * 6 + Math.random()));
@@ -592,13 +488,37 @@ export function createExperience() {
     s.tail.instanceColor.needsUpdate = true;
   }
 
+  // --- 玉の光: 玉を光源にして、近くの軌跡の粒(煙の跡・塵の尾)だけを強く照らす ---
+  // ブルームは強くせず(にじむとクリアさが消える)、粒そのものを明るく・白くする。L/(1+L) で頭打ちにするので重なっても白飛びしない
+  const MAX_LIGHTS = 24;
+  const LIGHT_GAIN = 1.6; // 玉のすぐ近くで、粒が最大で何倍明るくなるか(1 + この値)
+  const LIGHT_R = 2.4; // 照らす半径(玉の大きさに対する倍率)
+  const lightU = {
+    uLights: { value: Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4()) },
+    uLightN: { value: 0 },
+  };
+  const LIGHT_DECL = `uniform vec4 uLights[${MAX_LIGHTS}];\nuniform int uLightN;`;
+  const LIGHT_APPLY = `
+	{
+		float L = 0.0;
+		for (int i = 0; i < ${MAX_LIGHTS}; i++) {
+			if (i >= uLightN) break;
+			vec2 d = transformed.xy - uLights[i].xy;
+			float f = max(0.0, 1.0 - dot(d, d) / (uLights[i].z * uLights[i].z));
+			L += uLights[i].w * f * f * f;
+		}
+		L = L / (1.0 + L);
+		vColor.rgb *= 1.0 + ${LIGHT_GAIN.toFixed(2)} * L;
+		vColor.rgb = mix(vColor.rgb, vec3(max(vColor.r, max(vColor.g, vColor.b))), 0.25 * L);
+	}`;
+
   // --- 3. 塵の尾(核からこぼれ、太陽風に流されて曲がる。消える) ---
-  const P_MAX = 12000;
-  const P_SIZE = 2.6; // 粒の大きさ(px)
-  const P_RATE = 14; // 粒の出る量(大きいほど多い)
+  const P_MAX = 60000;
+  const P_SIZE = 0.7; // 粒の大きさ(px)
+  const P_RATE = 80; // 粒の出る量(大きいほど多い)
   const P_FAST_SPEED = 4; // 粒の速さ(ワールド単位/秒)がこれ以上なら「速い」
-  const P_SLOW_LIGHT = 0.6,
-    P_FAST_LIGHT = 1.1; // 遅い粒は少し暗く、速い粒は明るく
+  const P_SLOW_LIGHT = 1.2,
+    P_FAST_LIGHT = 1.8; // 遅い粒は少し暗く、速い粒は明るく
   const WIND_X = 0.25,
     WIND_Y = 0.45; // 太陽風。粒は少しずつこの向きへ流され、尾が曲がる
   const pGeo = new THREE.BufferGeometry();
@@ -610,18 +530,29 @@ export function createExperience() {
     pTint = new Float32Array(P_MAX);
   pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
   pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
-  const particles = new THREE.Points(
-    pGeo,
-    new THREE.PointsMaterial({
-      size: P_SIZE * PR,
-      sizeAttenuation: false,
-      vertexColors: true,
-      map: dotTex,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
-  );
+  const pSpark = new Float32Array(P_MAX); // 1 = 大きくきらめく粒(約 1 割)
+  pGeo.setAttribute('aSpark', new THREE.BufferAttribute(pSpark, 1));
+  const pMat = new THREE.PointsMaterial({
+    size: P_SIZE * PR,
+    sizeAttenuation: false,
+    vertexColors: true,
+    map: dotTex,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  pMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uLights = lightU.uLights;
+    sh.uniforms.uLightN = lightU.uLightN;
+    sh.vertexShader = sh.vertexShader
+      .replace('uniform float size;', 'uniform float size;\nattribute float aSpark;\n' + LIGHT_DECL)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>' + LIGHT_APPLY)
+      .replace(
+        'gl_PointSize = size;',
+        'float ps = size * (1.0 + aSpark);\n\tgl_PointSize = max(ps, 1.0);\n\tvColor.rgb *= min(1.0, ps * ps) * mix(1.0, 0.4, aSpark);' // 1 ピクセル未満の粒は暗くする。きらめく粒(約 1 割)は 2 倍の大きさで、1 粒を暗くする
+      );
+  };
+  const particles = new THREE.Points(pGeo, pMat);
   particles.frustumCulled = false;
   particles.position.z = 0.2;
   scene.add(particles);
@@ -644,9 +575,10 @@ export function createExperience() {
     pAge[i] = 0;
     pLife[i] = life;
     pTint[i] = tint;
+    pSpark[i] = Math.random() < 0.1 ? 1 : 0; // 動く粒のちらつきを避けるため、湧いた時に決める
   }
   function emitTail(s, speed, dt) {
-    const count = Math.min(40, Math.floor(1 + speed * dt * P_RATE + Math.random())); // 止まっていても少しこぼれる。速いほど多い
+    const count = Math.min(200, Math.floor(1 + speed * dt * P_RATE + Math.random())); // 止まっていても少しこぼれる。速いほど多い
     const sp = speed || 1,
       nx = -s.vel.y / sp,
       ny = s.vel.x / sp;
@@ -699,6 +631,7 @@ export function createExperience() {
       if (life === 0) pPos[i * 3] = 9999;
     }
     pGeo.attributes.position.needsUpdate = true;
+    pGeo.attributes.aSpark.needsUpdate = true;
     pGeo.attributes.color.needsUpdate = true;
   }
 
@@ -724,27 +657,40 @@ export function createExperience() {
   for (let i = 0; i < RES_MAX; i++) rDepth[i] = (Math.random() + Math.random() - 1) * 1.15; // 中央(= 球の面)に多く、両端は少なめ
   rGeo.setAttribute('aDepth', new THREE.BufferAttribute(rDepth, 1));
   const resUniforms = { uPar: { value: new THREE.Vector2() } };
-  const resMat = new THREE.PointsMaterial({
-    size: 1.4 * PR,
-    sizeAttenuation: false,
-    vertexColors: true,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  resMat.onBeforeCompile = (sh) => {
-    sh.uniforms.uPar = resUniforms.uPar;
-    sh.vertexShader = sh.vertexShader
-      .replace('uniform float size;', 'uniform float size;\nattribute float aDepth;\nuniform vec2 uPar;')
-      .replace('#include <color_vertex>', '#include <color_vertex>\n\tvColor.rgb *= 1.0 + aDepth * 0.45;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\ttransformed.xy += aDepth * uPar;')
-      .replace('gl_PointSize = size;', 'gl_PointSize = size * (1.0 + aDepth * 0.7);');
-  };
-  const residue = new THREE.Points(rGeo, resMat);
-  residue.name = 'residue';
-  residue.frustumCulled = false;
-  residue.position.z = 0;
-  scene.add(residue);
+  // 細かい粒を密に: 同じ位置バッファを 3 回描き、2 回目以降は粒ごとに少しずらす(JS の計算と転送は増やさない)
+  const RES_COPIES = 6;
+  const resMats = [];
+  for (let c = 0; c < RES_COPIES; c++) {
+    const m = new THREE.PointsMaterial({
+      size: 0.5 * PR,
+      sizeAttenuation: false,
+      vertexColors: true,
+      map: dotTex,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uPar = resUniforms.uPar;
+      sh.uniforms.uCopy = { value: c };
+      sh.uniforms.uLights = lightU.uLights;
+      sh.uniforms.uLightN = lightU.uLightN;
+      sh.vertexShader = sh.vertexShader
+        .replace('uniform float size;', 'uniform float size;\nattribute float aDepth;\nuniform vec2 uPar;\nuniform float uCopy;\n' + LIGHT_DECL)
+        .replace('#include <color_vertex>', '#include <color_vertex>\n\tvColor.rgb *= (1.0 + aDepth * 0.45) * 1.3;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\n\ttransformed.xy += aDepth * uPar;\n\ttransformed.xy += (fract(sin(vec2(aDepth * 91.7 + uCopy * 13.1, aDepth * 57.3 + uCopy * 7.7)) * 43758.5453) - 0.5) * 0.12 * step(0.5, uCopy);' + LIGHT_APPLY
+        )
+        .replace('gl_PointSize = size;', 'float sp = (1.0 - step(0.5, uCopy)) * step(0.9, fract(aDepth * 137.0));\n\tfloat ps = size * (1.0 + aDepth * 0.5) * (1.0 + 1.2 * sp);\n\tgl_PointSize = max(ps, 1.0);\n\tvColor.rgb *= min(1.0, ps * ps) * mix(1.0, 0.3, sp);');
+    };
+    resMats.push(m);
+    const pts = new THREE.Points(rGeo, m);
+    pts.name = 'residue';
+    pts.frustumCulled = false;
+    pts.position.z = 0;
+    scene.add(pts);
+  }
   const resRecs = []; // 番号 i の粒(端末ごとに消すため記録する)
   let settling = []; // まだ動いている途中の粒
   let resNext = 0,
@@ -881,7 +827,6 @@ export function createExperience() {
   // 彗星の頭のまわり AVOID_R の中にある粒(自分のも他の人のも)を、ふちまで押しのける。
   // 押しのけられた粒はふちに溜まり、頭の動きに少し引きずられて流れ、また止まって残る。みんなの跡をみんなで彫り直す
   const AVOID_R = 0.675; // くり抜く穴の半径(光の玉より大きく、まわりに粒の輪ができる)
-  const RING_N = 160; // 頭がいつも持っている輪の粒の数
   const AVOID_GRACE = 600; // 湧いてからこの時間(ms)は押さない(自分の煙が湧いた瞬間に飛ばないように)
   const GRID = 0.6; // 近くの粒をすばやく探すためのマス目の大きさ
   let gridW = 0,
@@ -954,29 +899,12 @@ export function createExperience() {
     return pushed; // 押しのけた粒の数(ザラザラ音の大きさに使う)
   }
 
-  // --- 5. 分裂(グオ): 破片が飛び、小さな尾を引いて、止まった場所にライムの欠片が残る ---
-  const DROP_MAX = 4000;
-  const drops = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial(), DROP_MAX);
-  drops.name = 'drops';
-  drops.setColorAt(0, LIME); // 色の属性を最初から用意しておく(後から作るとシェーダーに反映されないため)
-  drops.count = 0;
-  drops.frustumCulled = false;
-  scene.add(drops);
-  const dropRecs = []; // インスタンス番号 i の欠片(端末ごとに消すため記録する)
+  // --- 5. 分裂(グオ): 破片が飛び、小さな粒の尾を引いて消える(何も残さない) ---
   const frags = []; // 飛んでいる途中の破片
-  let dropNext = 0;
   const m4 = new THREE.Matrix4(),
     q4 = new THREE.Quaternion(),
     sc = new THREE.Vector3(),
     ps = new THREE.Vector3();
-
-  function setDrop(i, d) {
-    const k = sizeAt(d.y);
-    ps.set(d.x, d.y, zAt(d.y));
-    sc.set(d.w * k, d.h * k, 1);
-    drops.setMatrixAt(i, m4.compose(ps, q4, sc));
-    drops.setColorAt(i, tmpC.copy(d.lime ? LIME : WHITE).multiplyScalar(lightAt(d.y)));
-  }
   function burst(s, speed) {
     soundTick(s.pos.y / WORLD_H + 0.5);
     const dx = s.vel.x / speed,
@@ -999,24 +927,6 @@ export function createExperience() {
     }
     spawnBurst(s.pos.x, s.pos.y, s.vel.x, s.vel.y, 90);
   }
-  function landDrop(f) {
-    // development の縦長バーのような、小さな欠片
-    const tall = Math.random() < 0.7;
-    const d = {
-      sourceId: f.sourceId,
-      x: f.x,
-      y: f.y,
-      lime: Math.random() < 0.75,
-      w: tall ? 0.012 + Math.random() * 0.025 : 0.03 + Math.random() * 0.04,
-      h: tall ? 0.06 + Math.random() * 0.24 : 0.03 + Math.random() * 0.04,
-    };
-    dropRecs[dropNext] = d;
-    setDrop(dropNext, d);
-    dropNext = (dropNext + 1) % DROP_MAX;
-    drops.count = dropRecs.length;
-    drops.instanceMatrix.needsUpdate = true;
-    drops.instanceColor.needsUpdate = true;
-  }
   function updateFragments(dt) {
     const drag = Math.exp(-3 * dt);
     for (let i = frags.length - 1; i >= 0; i--) {
@@ -1038,7 +948,6 @@ export function createExperience() {
         );
       }
       if (f.age >= f.life) {
-        if (f.land !== false) landDrop(f);
         frags.splice(i, 1);
       }
     }
@@ -1073,17 +982,6 @@ export function createExperience() {
     resNext = resRecs.length % RES_MAX;
     rGeo.setDrawRange(0, resRecs.length);
     resAll = true; // 詰め直したので全部送る
-
-    const keptDrops = dropRecs.filter((d) => d.sourceId !== sourceId);
-    dropRecs.length = 0;
-    keptDrops.forEach((d, i) => {
-      dropRecs[i] = d;
-      setDrop(i, d);
-    });
-    dropNext = dropRecs.length % DROP_MAX;
-    drops.count = dropRecs.length;
-    drops.instanceMatrix.needsUpdate = true;
-    drops.instanceColor.needsUpdate = true;
 
     if (!strokes.length) {
       field.reset(worldW);
@@ -1248,6 +1146,16 @@ export function createExperience() {
     updateResidue(now, sdt, t);
     const heads = [];
     for (const s of strokes) if (s.marker && heads.length < 64) heads.push(s);
+    {
+      // 玉の光: 強い順に MAX_LIGHTS 個まで
+      const lit = heads
+        .map((s) => ({ s, w: s.swell * lightAt(s.pos.y) * (0.7 + 0.3 * Math.min(1, s.speed / FAST)) }))
+        .filter((o) => o.w > 0.01)
+        .sort((a, b) => b.w - a.w)
+        .slice(0, MAX_LIGHTS);
+      lit.forEach((o, i) => lightU.uLights.value[i].set(o.s.pos.x, o.s.pos.y, LIGHT_R * o.s.size, o.w));
+      lightU.uLightN.value = lit.length;
+    }
     field.update(sdt, t, { heads, worldW });
     // 航跡の発生源: 彗星の頭(速いほど多く出る)
     const emitters = heads.map((s) => ({

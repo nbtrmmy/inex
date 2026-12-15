@@ -8,7 +8,7 @@ import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer
 //  - 声が大きいほど流れが速く、細かく乱れる。シェイクで粒がはじけ飛ぶ
 // 描いた跡(煙)や彗星とは独立した「みんなで共有する空気」。スマホでは使わない(画面だけの表現)
 
-const SIDE = 384; // 粒は SIDE × SIDE 個(384 → 147,456 個。重ければ 256 → 65,536)
+const SIDE = 640; // 粒は SIDE × SIDE 個(640 → 409,600 個。重ければ 512 / 384 / 256)
 const MAX_HEADS = 64;
 const CURL_FREQ = 0.32; // 渦の細かさ(大きいほど細かい渦)
 const CURL_SPEED = 0.55; // 流れの速さ(ワールド単位/秒)
@@ -18,10 +18,10 @@ const HEAD_R = [0.7, 2.0]; // 頭が巻き込む半径(止まっている → �
 const HEAD_PULL = 9; // 頭の動きに引きずられる強さ
 const HEAD_PUSH = 0.55; // 頭から外へ押される強さ
 const ENERGY_DECAY = 1.0; // 触れて光った粒が元に戻る速さ(小さいほど長く光る)
-const BASE_LIGHT = 0.1; // 何もないときの粒の明るさ(15 万粒が加算されるので、ごく暗く)
-const FLOW_LIGHT = 0.045; // 速く流れている粒ほど明るくなる量
+const BASE_LIGHT = 0.11; // 何もないときの粒の明るさ(15 万粒が加算されるので、ごく暗く)
+const FLOW_LIGHT = 0.063; // 速く流れている粒ほど明るくなる量
 const LIME_GLOW = 1.3; // 触れた粒のライムの強さ
-const POINT_PX = 1.5; // 粒の大きさ(px)
+const POINT_PX = 0.7; // 粒の大きさ(px)
 const LIFE = [8, 20]; // 粒の寿命(秒)。尽きたら別の場所に湧き直して、密度をならす
 const WORLD_H = 10;
 
@@ -196,7 +196,11 @@ const RENDER_VERT = /* glsl */ `
     vEnergy = v.w * fade;
     vec4 mv = modelViewMatrix * vec4(p.xy, 0.0, 1.0);
     gl_Position = projectionMatrix * mv;
-    gl_PointSize = uPx * mix(0.55, 1.9, near) * (1.0 + v.w * 0.8);
+    float ps = uPx * mix(0.55, 1.9, near) * (1.0 + v.w * 0.8);
+    gl_PointSize = max(ps, 1.0);
+    float dim = min(1.0, ps * ps); // 1 ピクセル未満の粒は、面積の分だけ暗くする
+    vLight *= dim;
+    vEnergy *= dim;
   }
 `;
 const RENDER_FRAG = /* glsl */ `
@@ -317,7 +321,7 @@ export function createFluidField({ renderer, PR = 1, dotTex, LIME, worldW = WORL
 //  - 頭の速さで量が変わる: ゆっくり → やわらかい煙、速い → 激しい奔流
 //  - 残る跡(煙)とは別の「いま動いている流体」。全員の航跡が同じ渦でつながる
 // =====================================================================
-const W_SIDE = 384; // 147,456 粒(重ければ 256)
+const W_SIDE = 768; // 589,824 粒(重ければ 640 / 512 / 384)
 const W_LIFE = [1.5, 4.5]; // 粒の寿命(秒)
 const W_RATE = 0.12; // 生まれる量(大きいほど多い)。頭 1 つが全力のとき、1 秒に 0.12 × 死んでいる粒の数
 const W_SPEED = 1.3; // 渦に流される速さ
@@ -326,8 +330,8 @@ const W_SPREAD = 0.5; // 生まれる場所の広がり(頭のまわり)
 const W_KICK = 1.4; // 生まれたときに外へ飛ぶ勢い
 const W_INHERIT = 0.35; // 頭の速度をどれだけ受け継ぐか
 const W_PULL_R = 1.3; // 頭がまわりの航跡を引きずる半径
-const W_LIGHT = 0.3; // 明るさ
-const W_SIZE = 1.3; // 粒の大きさ(px)
+const W_LIGHT = 0.42; // 明るさ
+const W_SIZE = 0.5; // 粒の大きさ(px)
 
 const EMIT = /* glsl */ `
   uniform int uEmCount;
@@ -432,7 +436,11 @@ const W_VERT = /* glsl */ `
     vHot = exp(-age * 2.2); // 生まれたては白く熱い
     vLight = smoothstep(0.0, 0.06, k) * pow(1.0 - k, 1.4) * mix(0.35, 1.0, near) * ${W_LIGHT.toFixed(2)};
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p.xy, 0.0, 1.0);
-    gl_PointSize = uPx * mix(0.7, 1.4, near) * (1.0 + vHot * 0.5) * (1.0 - 0.45 * k);
+    float ps = uPx * mix(0.7, 1.4, near) * (1.0 + vHot * 0.3) * (1.0 - 0.45 * k);
+    float spark = step(0.9, hashr(reference * 5.3)); // 約 1 割は大きくきらめく粒
+    ps *= 1.0 + 1.0 * spark;
+    gl_PointSize = max(ps, 1.0);
+    vLight *= min(1.0, ps * ps) * mix(1.0, 0.4, spark); // 1 ピクセル未満の粒は、面積の分だけ暗くする
   }
 `;
 const W_FRAG = /* glsl */ `
