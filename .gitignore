@@ -166,3 +166,6 @@ node_modules/
 # 印刷用QR(この Mac 固有の URL を含む)
 print/
 
+
+# reference materials
+ref/
