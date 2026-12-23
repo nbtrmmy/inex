@@ -3,7 +3,7 @@ export function attachRelay(io, { canDisplay = () => true, onDisplayJoin = () =>
 // Each connection gets its own hue. The golden-ratio step keeps neighbouring participants' colours far apart.
 let joined = 0;
 const nextHue = () => Math.round(((joined++ * 0.618034) % 1) * 1000) / 1000;
-const limits = { shake: 100, voice: 50, draw: 12, 'draw-clear': 500 };
+const limits = { shake: 100, voice: 35, draw: 12, 'draw-clear': 500 };
 const valid01 = n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1;
 const WAVE_N = 32;
 const validWave = w => Array.isArray(w) && w.length === WAVE_N && w.every(v => typeof v === 'number' && Number.isFinite(v) && v >= -1 && v <= 1);

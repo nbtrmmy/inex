@@ -5,6 +5,20 @@
 //   brightness : 音色の明るさ (0..1。スペクトルの重心。こもった声 → 低い、鋭い声 → 高い)
 //   wave       : 波形の形 (WAVE_N 個, -1..1)。音程があれば 2 周期ぶん、なければ短い区間
 export const WAVE_N = 32;
+
+// いつ声を送るか。話している間は約 50ms ごと。静かなときに声が始まったら、次の回を待たずにすぐ送る
+//   loud: いちばん新しい短い区間の大きさ (0..1)。silent: いま静かとみなしているか
+const SEND_EVERY = 48, ONSET_GAP = 40, ONSET = 0.035; // ONSET は、小さな雑音では始まらない高さ
+export const newestLoudness = (samples, n = 512) => {
+  let mean = 0, energy = 0;
+  const from = samples.length - n;
+  for (let i = from; i < samples.length; i++) mean += samples[i] / n;
+  for (let i = from; i < samples.length; i++) energy += (samples[i] - mean) ** 2;
+  return Math.min(1, Math.sqrt(energy / n) * 5);
+};
+export const isOnset = (silent, elapsed, loud) => silent && elapsed >= ONSET_GAP && loud > ONSET;
+export const isDue = elapsed => elapsed >= SEND_EVERY;
+
 const F_LOW = 70, F_HIGH = 1000;
 
 const round2 = n => Math.round(n * 100) / 100;

@@ -1,5 +1,5 @@
 import { createPad } from './pad.js';
-import { analyzeVoice } from './voice-analysis.js';
+import { analyzeVoice, isDue, isOnset, newestLoudness } from './voice-analysis.js';
 
 // スマホはコントローラー。表現はスクリーンにだけ出し、手元には最小限の反応(波紋・自分の色・振動)だけ返す。
 const pad = createPad();
@@ -46,12 +46,16 @@ async function startMicrophone() {
     const spectrum = new Float32Array(analyser.frequencyBinCount);
     let last = -Infinity, pitch = 0.5, silent = true;
     function tick(now) {
-      if (now - last >= 66) {
+      const elapsed = now - last;
+      if (silent || isDue(elapsed)) analyser.getFloatTimeDomainData(samples);
+      const loud = silent ? newestLoudness(samples) : 0;
+      const onset = isOnset(silent, elapsed, loud);
+      if (onset || isDue(elapsed)) {
         last = now;
-        analyser.getFloatTimeDomainData(samples);
         analyser.getFloatFrequencyData(spectrum);
         const voice = analyzeVoice(samples, spectrum, audioContext.sampleRate, pitch);
         pitch = voice.pitch;
+        if (onset) voice.volume = Math.max(voice.volume, Math.round(loud * 100) / 100); // 出だしは、長い区間ではまだ小さく測られる
         // 静かな間は送らない(静かになった最初の1回だけ送る)
         if (voice.volume > 0.02) { silent = false; send('voice', voice); }
         else if (!silent) { silent = true; send('voice', { volume: 0 }); }
