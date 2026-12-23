@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { createBall } from './ball.js';
 import { createFluidField, createWake } from './fluid-field.js';
 import { createFloor, FLOOR_Y } from './floor.js';
-import { createVoiceBody } from './voice-body.js';
+import { createVoiceBurst } from './voice-burst.js';
 
 // 共有画面とスマホの両方で使う描画と音。
 // receive(event, data) に入力を渡す。data.sourceId で端末を区別する(スマホ自身は 'local')。
@@ -27,7 +27,7 @@ export function createExperience() {
   scene.background = new THREE.Color(BG);
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
   let worldW = WORLD_H;
-  let voiceBody = null; // 声の体(あとで作る)
+  let voiceBurst = null; // 声のほとばしり(あとで作る)
   let floorRef = null; // 床(あとで作る)。画面の大きさが変わったら板の幅も合わせる
   // 光のにじみ(ブルーム)。控えめに: しきい値を高くして、いちばん明るい芯だけが光り、点の粒立ちは残す。?bloom=0 で切れる
   const BLOOM_ON = new URLSearchParams(location.search).get('bloom') !== '0';
@@ -84,7 +84,7 @@ export function createExperience() {
     camera.bottom = -WORLD_H / 2;
     camera.updateProjectionMatrix();
     if (floorRef) floorRef.resize(worldW);
-    if (voiceBody) voiceBody.resize(worldW);
+    if (voiceBurst) voiceBurst.resize(worldW);
   }
   addEventListener('resize', resize);
   resize();
@@ -1577,10 +1577,10 @@ export function createExperience() {
   const floor = createFloor({ worldW });
   scene.add(floor.mesh);
   floorRef = floor;
-  // 声: みんなで作る、粒の体。?voice=0 で消せる
+  // 声: 声が生み出す、粒のほとばしり。?voice=0 で消せる
   if (new URLSearchParams(location.search).get('voice') !== '0') {
-    voiceBody = createVoiceBody({ worldW });
-    scene.add(voiceBody.group);
+    voiceBurst = createVoiceBurst({ worldW });
+    scene.add(voiceBurst.group);
   }
 
   // ある端末の線・塵の跡・欠片だけを消す。残りは詰め直す
@@ -1743,11 +1743,11 @@ export function createExperience() {
     const sourceId = d.sourceId || 'local';
     if (event === 'shake') return; // 振りは、いまは画面に出さない(9a34c06 に戻すと復活する)
     if (event === 'voice') {
-      voiceBody?.hear(sourceId, d);
+      voiceBurst?.hear(sourceId, d);
       return;
     }
     if (event === 'source-left') {
-      voiceBody?.leave(sourceId);
+      voiceBurst?.leave(sourceId);
       const s = active.get(sourceId);
       if (s) endStroke(s);
       active.delete(sourceId);
@@ -1856,7 +1856,7 @@ export function createExperience() {
     updateParticles(sdt, t);
     updatePlumes(now);
     floor.update(sdt, t);
-    voiceBody?.update(sdt, t, { pixelsPerUnit: (innerHeight * PR * camera.zoom) / WORLD_H });
+    voiceBurst?.update(sdt, t, { pixelsPerUnit: (innerHeight * PR * camera.zoom) / WORLD_H });
     updateSound(pushed);
     drawActivity *= Math.pow(0.3, dt);
     // 画面の脈動: 誰か一人を追うのではなく、みんなの勢いの合計で画面全体が呼吸する。
