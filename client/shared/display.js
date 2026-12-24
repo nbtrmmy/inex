@@ -23,3 +23,33 @@ socket.on('join-info', ({ qr }) => {
 for (const event of ['voice', 'shake', 'draw', 'draw-clear', 'source-left']) {
   socket.on(event, data => experience.receive(event, data));
 }
+
+// 声を出さずに試す(開発用): /display?keys=1。この画面の中だけで動き、サーバーへは送らない
+//   スペースを押している間 = 声 / マウスの上下 = 声の高さ(上が高い) / 左右 = 声の大きさ(右が大きい)
+if (new URLSearchParams(location.search).get('keys') === '1') {
+  let timer = null, x = 0.5, y = 0.5;
+  const speak = () => {
+    const pitch = 0.13 + 0.49 * (1 - y); // 話し声の範囲(約 100〜370Hz)
+    const wave = Array.from({ length: 32 }, (_, i) => {
+      const a = (i / 16) * Math.PI * 2;
+      return (Math.sin(a) + 0.5 * y * Math.sin(a * 2) + 0.3 * y * Math.sin(a * 3)) / (1 + 0.8 * y);
+    });
+    experience.receive('voice', { sourceId: 'keys', volume: 0.05 + 0.5 * x, pitch, clarity: 0.95, brightness: 0.45, wave });
+  };
+  const stop = () => {
+    if (timer === null) return;
+    clearInterval(timer);
+    timer = null;
+    experience.receive('voice', { sourceId: 'keys', volume: 0 });
+  };
+  addEventListener('pointermove', event => { x = event.clientX / innerWidth; y = event.clientY / innerHeight; });
+  addEventListener('keydown', event => {
+    if (event.code !== 'Space') return;
+    event.preventDefault();
+    if (timer !== null) return;
+    speak();
+    timer = setInterval(speak, 50);
+  });
+  addEventListener('keyup', event => { if (event.code === 'Space') stop(); });
+  addEventListener('blur', stop);
+}

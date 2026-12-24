@@ -38,7 +38,9 @@ function sceneHarness() {
   const strip = (file) => fs.readFileSync(new URL(file, import.meta.url), 'utf8')
     .replace(/^import .*$/gm, '').replace(/^export function/gm, 'function').replace(/^export const/gm, 'const');
   // 床(floor.js)も本物を読み込む(FLOOR_Y と createFloor は THREE だけで動く)
-  const source = strip('../client/shared/ball.js') + '\n' + 'const { FLOOR_Y, createFloor } = (() => {\n' + strip('../client/shared/floor.js') + '\nreturn { FLOOR_Y, createFloor };\n})();\n' + strip('../client/shared/experience.js');
+  const source = strip('../client/shared/ball.js') + '\n' + 'const { FLOOR_Y, createFloor } = (() => {\n' + strip('../client/shared/floor.js') + '\nreturn { FLOOR_Y, createFloor };\n})();\n'
+    + 'const { createVoiceBurst } = (() => {\n' + strip('../client/shared/voice-burst.js') + '\nreturn { createVoiceBurst };\n})();\n' // 声の波も本物(シェーダーは実行されない)
+    + strip('../client/shared/experience.js');
   const experience = vm.runInContext(source + '\ncreateExperience()', context);
   return { experience, scene, tick: () => loop() };
 }
@@ -80,21 +82,30 @@ test('simultaneous participants keep separate brush strokes and clear only their
   assert.equal(e.stats().strokes, 2);
 });
 
-test('voice and shake are accepted but not drawn; drawing is unaffected', () => {
+test('a voice is drawn only while it lasts; shake is not drawn; drawing is unaffected', () => {
   const { experience: e, scene, tick } = sceneHarness();
   const square = Array.from({ length: 32 }, (_, i) => (i % 8 < 4 ? 1 : -1));
+  const say = () => e.receive('voice', { sourceId: 'a', hue: 0, volume: 0.8, pitch: 0.5, clarity: 0.9, brightness: 0.5, wave: square });
+  for (let i = 0; i < 6; i++) tick();
+  const [voice] = named(scene, 'voice');
+  assert.equal(voice.visible, false);              // 声がなければ、何も描かない
   e.receive('draw', { sourceId: 'a', type: 'start', x: 0.2, y: 0.5, hue: 0 });
   e.receive('draw', { sourceId: 'a', type: 'end', x: 0.2, y: 0.5 });
-  e.receive('voice', { sourceId: 'a', hue: 0, volume: 0.8, pitch: 0.5, clarity: 0.9, brightness: 0.5, wave: square });
-  e.receive('voice', { sourceId: 'c', volume: 0.5 });
   e.receive('shake', { sourceId: 'b', strength: 0.5 });
-  for (let i = 0; i < 8; i++) tick();
-  // 声と振りは、いまは画面に出さない(experience.js の receive を参照)
-  assert.equal(named(scene, 'voice').length, 0);
+  tick();
+  assert.equal(voice.visible, false);
+  for (let i = 0; i < 8; i++) { say(); tick(); }
+  e.receive('voice', { sourceId: 'c', volume: 0.5 });   // 大きさだけの声も受け付ける
+  tick();
+  assert.equal(voice.visible, true);
   assert.equal(named(scene, 'glitch').length, 0);
   assert.equal(named(scene, 'stroke').length, 1);
+  const table = voice.children[0].material.uniforms.uTable.value.image.data;
+  assert.ok(table.every(Number.isFinite));
   e.receive('source-left', { sourceId: 'a' });
-  for (let i = 0; i < 5; i++) tick();
+  e.receive('voice', { sourceId: 'c', volume: 0 });
+  for (let i = 0; i < 40; i++) tick();
+  assert.equal(voice.visible, false);              // 声が止まれば、消える
 });
 
 test('relay identifies senders, preserves rapid start/end, rejects invalid input and targets displays only', () => {
