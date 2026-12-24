@@ -1,5 +1,5 @@
 import { createPad } from './pad.js';
-import { analyzeVoice, isDue, isOnset, newestLoudness } from './voice-analysis.js';
+import { createVoiceGate } from './voice-analysis.js';
 
 // スマホはコントローラー。表現はスクリーンにだけ出し、手元には最小限の反応(波紋・自分の色・振動)だけ返す。
 const pad = createPad();
@@ -34,7 +34,8 @@ async function startMicrophone() {
     // Request and resume in the initial user gesture, before awaiting permission.
     audioContext = new AudioContext();
     const resume = audioContext.resume();
-    const permission = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    // autoGainControl: 小さな雑音を持ち上げ、声の大小の差をつぶしてしまうので、使わない(非対応の端末では無視される)
+    const permission = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } });
     const results = await Promise.allSettled([permission, resume]);
     if (results[0].status === 'fulfilled') stream = results[0].value;
     if (results.some(result => result.status === 'rejected')) throw new Error('microphone');
@@ -44,22 +45,15 @@ async function startMicrophone() {
     source.connect(analyser);
     const samples = new Float32Array(analyser.fftSize);
     const spectrum = new Float32Array(analyser.frequencyBinCount);
-    let last = -Infinity, pitch = 0.5, silent = true;
+    const gate = createVoiceGate();
+    const readSamples = () => { analyser.getFloatTimeDomainData(samples); return samples; };
+    const readSpectrum = () => { analyser.getFloatFrequencyData(spectrum); return spectrum; };
+    // 確認用(/input?mic=1): マイクの音が、どう判定されているかを出す。しきい値を実機に合わせるため
+    const meter = new URLSearchParams(location.search).get('mic') === '1' ? showMeter(stream) : null;
     function tick(now) {
-      const elapsed = now - last;
-      if (silent || isDue(elapsed)) analyser.getFloatTimeDomainData(samples);
-      const loud = silent ? newestLoudness(samples) : 0;
-      const onset = isOnset(silent, elapsed, loud);
-      if (onset || isDue(elapsed)) {
-        last = now;
-        analyser.getFloatFrequencyData(spectrum);
-        const voice = analyzeVoice(samples, spectrum, audioContext.sampleRate, pitch);
-        pitch = voice.pitch;
-        if (onset) voice.volume = Math.max(voice.volume, Math.round(loud * 100) / 100); // 出だしは、長い区間ではまだ小さく測られる
-        // 静かな間は送らない(静かになった最初の1回だけ送る)
-        if (voice.volume > 0.02) { silent = false; send('voice', voice); }
-        else if (!silent) { silent = true; send('voice', { volume: 0 }); }
-      }
+      const voice = gate.step(now, readSamples, readSpectrum, audioContext.sampleRate); // 声でない間は、何も返らない
+      if (voice) send('voice', voice);
+      meter?.(gate.state, now);
       micFrame = requestAnimationFrame(tick);
     }
     micFrame = requestAnimationFrame(tick);
@@ -74,6 +68,20 @@ async function startMicrophone() {
     notes.add('マイクを使うにはブラウザで許可して再読み込み');
   }
   updateStatus();
+}
+function showMeter(stream) {
+  const box = document.createElement('pre');
+  box.style.cssText = 'position:fixed;left:12px;top:50%;margin:0;color:#fff;font:14px/1.6 monospace;pointer-events:none;z-index:10';
+  document.body.appendChild(box);
+  const agc = stream.getAudioTracks()[0].getSettings?.().autoGainControl;
+  let last = -Infinity, peak = -100;
+  return ({ open, db, noise, clarity }, now) => {
+    peak = Math.max(peak, db);
+    if (now - last < 200) return; // 読めるように、ゆっくり書き換える
+    last = now;
+    box.textContent = `${open ? '● 声' : '○ 静か'}\n音量   ${peak.toFixed(0)} dB\n騒音   ${noise.toFixed(0)} dB\n声らしさ ${clarity.toFixed(2)}\n自動音量 ${agc === undefined ? '不明' : agc ? 'オン' : 'オフ'}`;
+    peak = -100;
+  };
 }
 async function startMotion() {
   try {

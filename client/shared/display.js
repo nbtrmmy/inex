@@ -25,7 +25,7 @@ for (const event of ['voice', 'shake', 'draw', 'draw-clear', 'source-left']) {
 }
 
 // 声を出さずに試す(開発用): /display?keys=1。この画面の中だけで動き、サーバーへは送らない
-//   スペースを押している間 = 声 / マウスの上下 = 声の高さ(上が高い) / 左右 = 声の大きさ(右が大きい)
+//   スペースを押している間 = 声 / マウスの上下 = 声の高さ(上が高い) / 左右 = 声の大きさ(右が大きい。-36〜-14 dB)
 if (new URLSearchParams(location.search).get('keys') === '1') {
   let timer = null, x = 0.5, y = 0.5;
   const speak = () => {
@@ -34,7 +34,7 @@ if (new URLSearchParams(location.search).get('keys') === '1') {
       const a = (i / 16) * Math.PI * 2;
       return (Math.sin(a) + 0.5 * y * Math.sin(a * 2) + 0.3 * y * Math.sin(a * 3)) / (1 + 0.8 * y);
     });
-    experience.receive('voice', { sourceId: 'keys', volume: 0.05 + 0.5 * x, pitch, clarity: 0.95, brightness: 0.45, wave });
+    experience.receive('voice', { sourceId: 'keys', volume: 5 * 10 ** ((-36 + 22 * x) / 20), pitch, clarity: 0.95, brightness: 0.45, wave });
   };
   const stop = () => {
     if (timer === null) return;

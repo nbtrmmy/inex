@@ -7,7 +7,8 @@ import { FLOOR_Y } from './floor.js';
 //  - 話している間: 同じ 1 つの波が流れ続ける。新しい声は入口から入り、前の声は形を保ったまま先へ流れていく
 //                 → 声の移り変わりが、波の長さ方向にそのまま残る
 //  - いまの声の強さ: 入口から向こう側まで、ふるえのように一気に走り抜ける。声の一つ一つに、波全体がすぐ応える
-//  - いまの声の高さ: 低いと、大きな竜巻がゆっくり渦巻き、高いと、きゅっと締まって持ち上がり、速くビュルビュルと巻く
+//                    声の大きさ = 竜巻を回す力。大きな声は、プロペラのように羽根を立てて速く回り、前へ進み、粒を振り飛ばす。弱まると惰性で落ちる
+//  - いまの声の高さ: 竜巻の形。低いと、下で太く、ゆるく巻く。高いと、上で細く、細かく巻く(回る速さは、高さでは変わらない)
 //  - 短い間     : 消えかけた同じ波が、続きを話すとまた戻る(新しい波にはならない)
 //  - 声のあと   : 回転は止まり、ふくらんだ形のまま、進んでいた向きへ減速しながら滑り、ふわっと消える
 //  - 話すたび   : 入ってくる側・高さ・傾き・ねじれが変わる
@@ -27,7 +28,7 @@ const JOIN = 0.5; // この秒数までの間(ま)なら、同じ波の続きに
 const TRAVEL = 1.2; // 入口から向こう側まで流れる時間(伸びるときの速さで)
 const EASE = 0.55; // 小さいほど、はじめに速く伸びて、先でゆっくりになる
 const RUSH = 2; // 入ってくるときの速さ(ふだんの何倍か)。大きいほど、声を出した瞬間に応える
-const FLOW = [0.5, 0.9]; // 伸びきったあと、話し続けている間の流れの速さ(伸びるとき = 1)[低い声, 高い声]
+const FLOW = [0.4, 1.2]; // 伸びきったあと、話し続けている間の流れの速さ(伸びるとき = 1)[小さな声, 大きな声]。大きな声ほど、前へ押し進める
 const SETTLE = 0.12; // 声が止まってから、回転が止まり、入口が閉じるまでの速さ(秒)
 // 声が止まったあとの進み方。マニュアル車のエンジンブレーキのように、離した瞬間からぐっと減速し、止まりきらずに進む
 const BRAKE = 0.22; // 減速にかかる時間(秒)。小さいほど強くブレーキがかかる
@@ -37,28 +38,36 @@ const MIN_LENGTH = 0.7; // 短い一言でも、これだけの長さの波に�
 // いまの声の強さが、波全体を走り抜けるふるえ
 const PULSE = 1; // 強さ。0 = なし
 const PULSE_TRAVEL = 0.2; // 入口から向こう側まで走る秒数
-const PULSE_SIZE = [0.75, 1.2]; // 太さ [弱い声, 強い声]
-const PULSE_LIGHT = [0.5, 1.35]; // 明るさ
-const PULSE_WAVE = [0.6, 1.5]; // 波の大きさ
+const PULSE_SIZE = [0.8, 1.15]; // 太さ [小さな声, 大きな声]。太さは主に声の高さを表すので、控えめに
+const PULSE_LIGHT = [0.6, 1.3]; // 明るさ
+const PULSE_WAVE = [0.6, 1.3]; // 波の大きさ
+// 声の大きさ = 竜巻を回す力
+const WHIRL = [0.4, 11]; // 回る速さ(ラジアン/秒)[小さな声, 大きな声]
+const SPIN_UP = 0.08; // 声が強くなったとき、回り始める速さ(秒)
+const SPIN_DOWN = 0.4; // 声が弱くなったとき、惰性で落ちていく速さ(秒)
+const COIL_BLADE = 0.6; // 小さくても高い声なら、巻きが見えるように出しておく羽根の強さ(大きな声 = 1)
+const FLING = 1.5; // 大きな声のとき、羽根の先から、回る向きへ振り飛ばされる粒の広がり
 const PULSE_UP = 0.025; // 強くなるときの速さ(秒)
 const SIZE_HOLD = 0.2; // 声が弱くなっても、この秒数は大きさを保つ(声は止まる直前に自然に小さくなるので、先にしぼまないように)
 const SIZE_DOWN = 0.35; // 大きさが戻る速さ(秒)
 const LIGHT_DOWN = 0.12; // 明るさが戻る速さ(秒)
-const LOUD_TIME = 5; // その人のいつもの声の大きさを覚える時間(秒)。小さな声の人も、大きな声の人も、同じ幅で動く
+// 声の大きさは、耳の感じ方に近い dB で扱う(0 = 最大)
+const LOUD_RANGE = [-36, -16]; // この範囲を、小さな声 → 大きな声とする。小さい側は、声が始まる大きさ(voice-analysis.js の OPEN_DB)に合わせる
+const OWN_LOUD = 0.4; // 「その人のいつもの大きさ」からの差を、どれだけ混ぜるか。小さな声の人も、大きな声の人も、同じように動く
+const OWN_LOUD_RANGE = 8; // いつもの大きさから、これだけ離れたら最大 (dB)
+const LOUD_CONTRAST = 1.2; // 大きい・小さいの差を、どれだけ強めるか
 const STALE = 0.3; // この秒数、声が届かなければ止まったとみなす
 
 // 声の高さで、波の姿が変わる。[低い声, 高い声]
-const CENTER_Y = [-1.3, 2.2]; // 高さ
-const RADIUS = [2.7, 1.1]; // 太さ(低い = 大きな竜巻, 高い = きゅっと締まった竜巻)。声の強さでも少し変わる
+const CENTER_Y = [-1.4, 2.1]; // 高さ
+const RADIUS = [2.85, 1.05]; // 太さ(低い = 大きな竜巻, 高い = きゅっと締まった竜巻)。声の強さでも少し変わる
 const LIVE = 0.8; // 高さと太さのうち、いまの声で波全体がすぐ動く割合。残りは、生まれたときの声のまま流れる(旋律の跡)
 const BEND = [0.8, 0.2]; // 波全体の、ゆったりしたうねりの大きさ(高い声では、ほぼ落ち着く)
 const BEND_RATE = 0.8; // うねりの数(流れの時間 1 あたり)
-const WHIRL = [0.4, 9]; // 竜巻の回る速さ(ラジアン/秒)。低い = ゴーッとゆっくり, 高い = ビュルビュルと速く
-const WRAPS = 2.8; // 高い声のとき、らせんが端から端までに巻く回数(低い声では、ほとんど巻かない)
-const STRANDS = 3; // らせんの帯の数(整数)
-const GATHER = 0.7; // 高い声のとき、粒をどれだけ帯へ寄せるか(0 = 均一。1 に近いほど、はっきりした線になってしまう)
+const WRAPS = 3.4; // 高い声のとき、らせんが端から端までに巻く回数(低い声では、ほとんど巻かない)
+const STRANDS = 3; // らせんの帯(プロペラの羽根)の数(整数)
+const GATHER = 0.7; // 羽根が立ったとき、粒をどれだけ帯へ寄せるか(0 = 均一。1 に近いほど、はっきりした線になってしまう)
 const RIDGE = 0.17; // 帯の盛り上がり(太さに対する割合)
-const FLING = 1.0; // 高い声のとき、竜巻の外側へ振り飛ばされる粒の広がり
 const WOBBLE = 0.13; // 高い声のとき、軸のゆれ。大きくすると、ヘビのように見えてしまう
 const PITCH_EASE = 11; // 高さの変化を追うばね。大きいほど速い(11 = すぐ動き始め、約 0.5 秒でやわらかく落ち着く)
 const PITCH_TRAVEL = 0.45; // 高さの変化が、入口から向こう側まで伝わる秒数(強さのふるえは PULSE_TRAVEL)
@@ -76,7 +85,7 @@ const TOP = 4.6; // この高さまでに、溶けて消える(画面の上の�
 const SPEECH = [0.13, 0.62];
 const OWN = 0.6; // 「その人のいつもの高さ」からの上がり下がりを、どれだけ混ぜるか
 const OWN_RANGE = 0.1; // いつもの高さから、これだけ離れたら最大(約 5 半音)
-const OWN_TIME = [3, 12]; // いつもの高さを覚える時間(秒)[はじめ, 慣れたあと]
+const OWN_TIME = [3, 12]; // いつもの高さと大きさを覚える時間(秒)[はじめ, 慣れたあと]
 const JUMP = 0.2; // 一度にこれ以上(約 9 半音)とんだら、聞きまちがいかもしれないので、次の声でも同じなら信じる
 const PRINT = 0.5; // その人の声の波形を、どれだけ形に混ぜるか
 
@@ -110,7 +119,7 @@ const VERT = /* glsl */ `
   uniform float uW, uPx, uWarm;
   varying float vA, vLime;
   int row;
-  float clock, phase, tilt, curl, twist, slim, spin, lean, around, swell, turned, whirl, live, tone;
+  float clock, phase, tilt, curl, twist, slim, spin, lean, around, swell, turned, whirl, live, tone, aim, edge;
 
   vec3 unit(vec3 v) { return v / max(length(v), 1e-4); } // 長さ 0 でも壊れない
   vec4 info(int i) { return texelFetch(uTable, ivec2(${STEPS * CELLS} + i, row), 0); }
@@ -138,9 +147,10 @@ const VERT = /* glsl */ `
   // 波の表面(中は空洞)。a = 入ってきてからの時間, v = まわり 0..1
   // a は慣性で滑った分をのぞいた時間(滑っている間、形は変わらない), b = 生まれた時刻
   vec3 solid(float a, float b, float v, vec4 h, float ph0) {
-    float s = along(a), pitch = h.x, fast = live * live;
-    // 高い声ほど、粒がらせんの帯に集まる
-    float ang = v * 6.28318 - ${f(GATHER / STRANDS)} * fast * sin(v * ${f(STRANDS * 2 * Math.PI)});
+    float s = along(a), pitch = h.x, coil = live * live;
+    // 大きな声ほど、粒がらせんの帯に集まり、羽根になる
+    float blade = 1.0 - (1.0 - ${f(COIL_BLADE)} * coil) * (1.0 - swell);
+    float ang = v * 6.28318 - ${f(GATHER / STRANDS)} * blade * sin(v * ${f(STRANDS * 2 * Math.PI)});
     float lead = 1.0 - clamp(b / 0.4, 0.0, 1.0), tip = sqrt(max(1.0 - lead * lead, 0.0)); // 先頭は、とがらず丸い
     float body = tip * h.y * ${byPulse(PULSE_SIZE)} * (0.62 + 0.38 * sin(3.14159 * pow(clamp(s, 0.0, 1.0), lean))) * mix(0.75, 1.0, smoothstep(0.0, 0.35, a));
     float ph = ph0 + phase + v * around;
@@ -149,15 +159,17 @@ const VERT = /* glsl */ `
     // ひだは、流れる粒と一緒に動く(b で決まるため)
     float fold = 0.2 * sin(ang * 3.0 + b * 5.0 + phase * 5.0) + 0.13 * sin(ang * 5.0 - b * 8.0 + phase * 9.0) + 0.12 * sin(ang * 2.0 + b * 11.0 - phase * 7.0);
     float r = slim * ${byPitch(RADIUS, 'tone')} * body * (1.0 + fold) + w * mix(0.55, 1.0, slim);
-    // 竜巻: 高い声ほど、きつく巻き、帯が盛り上がり、先へ向かって少し開く
-    r *= (1.0 + ${f(RIDGE)} * fast * cos(ang * ${f(STRANDS)})) * mix(1.0, 0.7 + 0.55 * s, fast);
+    // 竜巻: 大きな声ほど羽根が盛り上がり、高い声ほどきつく巻いて、先へ向かって少し開く
+    edge = cos(ang * ${f(STRANDS)});
+    r *= (1.0 + ${f(RIDGE)} * blade * edge) * mix(1.0, 0.7 + 0.55 * s, coil);
     // 向こう側(s = 1)を基準に巻く。声が上がって巻きが増えるとき、回っている向きへ巻き上がる
-    float wind = (s - 1.0) * mix(twist * 2.4, sign(twist) * ${f(WRAPS * 2 * Math.PI)}, fast);
+    float wind = (s - 1.0) * mix(twist * 2.4, sign(twist) * ${f(WRAPS * 2 * Math.PI)}, coil);
     float turn = ang + wind + spin;
+    aim = turn;
     float bend = curl * sin(3.14159 * (s * 1.5 + phase) - turned * 0.3) + (s - 0.5) * tilt
       + tip * ${byPitch(BEND, 'live')} * sin((b * ${f(BEND_RATE)} + phase) * 6.28318);
     float wob = wind * 0.6 + whirl * 0.5;
-    return vec3((s * 1.05 - 0.52) * uW, r * cos(turn) * 0.95 + bend + ${f(WOBBLE)} * fast * tip * cos(wob), r * sin(turn) + ${f(WOBBLE)} * fast * tip * sin(wob));
+    return vec3((s * 1.05 - 0.52) * uW, r * cos(turn) * 0.95 + bend + ${f(WOBBLE)} * coil * tip * cos(wob), r * sin(turn) + ${f(WOBBLE)} * coil * tip * sin(wob));
   }
   vec3 stream(vec3 p) {
     vec3 a = sin(p.yzx * 0.9 + vec3(1.3, 4.1, 2.2) + phase);
@@ -202,6 +214,8 @@ const VERT = /* glsl */ `
     tone = mix(pitch, live, ${f(LIVE)});
     float ph = own2.x, da = 0.012;
     vec3 q = solid(a, b, v, h, ph);
+    vec3 away = vec3(0.0, sin(aim), -cos(aim)) * sign(twist); // 回っている向き
+    float tipped = smoothstep(-0.2, 0.9, edge); // 羽根の先
     vec3 n = unit(cross(solid(a, b, v + 0.012, h, ph) - q, solid(a + da, b - da, v, heard(b - da, 0), heard(b - da, 1).x) - q) * 100.0);
     vec3 rnd = fract(aSeed.wzw * vec3(91.7, 173.9, 317.3)) * 2.0 - 1.0;
 
@@ -212,8 +226,8 @@ const VERT = /* glsl */ `
     float spray = step(1.0 - 0.25 * sharp, aSeed.w);
     p += (n + rnd * 0.4 + vec3(0.0, 0.5 * ${byPitch(RISE)}, 0.0)) * spray * sharp * 1.8 * (1.0 - exp(-a * 2.5));
 
-    // 高い声: 一部の粒が、竜巻の外側を回りながら振り飛ばされる
-    p += n * ${f(FLING)} * live * live * step(0.8, fract(aSeed.w * 37.0)) * fract(aSeed.z * 71.0) * (1.0 - exp(-a * 3.0));
+    // 大きな声: 羽根の先の粒が、回る向きへ振り飛ばされる
+    p += (away + n * 0.45) * ${f(FLING)} * swell * swell * tipped * step(0.75, fract(aSeed.w * 37.0)) * fract(aSeed.z * 71.0) * (1.0 - exp(-a * 3.0)) * mix(0.5, 1.0, slim);
     p.y += ${byPitch(CENTER_Y, 'tone')} + B.x;
     p.xy *= 1.0 + 0.045 * p.z; // 手前ほど大きい
     p.x += ahead * 1.05 * uW; // 慣性
@@ -299,6 +313,13 @@ export function createVoiceBurst({ worldW }) {
       own = clamp01(0.5 + (raw - usual) / (2 * OWN_RANGE));
     return clamp01(0.5 + (mix(abs, own, OWN) - 0.5) * CONTRAST);
   }
+  // 声の大きさも同じ: 決まった範囲の中での大きさに、その人のいつもの大きさからの差を混ぜる
+  const toDb = (volume) => 20 * Math.log10(Math.max(volume / 5, 1e-5));
+  function feelLoud(db, usual) {
+    const abs = clamp01((db - LOUD_RANGE[0]) / (LOUD_RANGE[1] - LOUD_RANGE[0])),
+      own = clamp01(0.5 + (db - usual) / (2 * OWN_LOUD_RANGE));
+    return clamp01(0.5 + (mix(abs, own, OWN_LOUD) - 0.5) * LOUD_CONTRAST);
+  }
   const between = (a, b) => a + Math.random() * (b - a);
   const either = () => (Math.random() < 0.5 ? -1 : 1);
   function hear(sourceId, d) {
@@ -307,7 +328,7 @@ export function createVoiceBurst({ worldW }) {
       if (!(d.volume > 0)) return;
       const raw = d.pitch ?? 0.5;
       // いつもの高さは、まだ分からない。話し声の真ん中との間から始める(最初の一声から、高い・低いが分かる)
-      v = { on: false, quiet: 0, usual: mix(raw, (SPEECH[0] + SPEECH[1]) / 2, 0.5), known: 0, raw, odd: null, volume: 0, loud: 0, clarity: 0.8, sharp: 0.4, wave: null, stream: null };
+      v = { on: false, quiet: 0, usual: mix(raw, (SPEECH[0] + SPEECH[1]) / 2, 0.5), known: 0, raw, odd: null, volume: 0, db: 0, usualDb: mix(toDb(d.volume), (LOUD_RANGE[0] + LOUD_RANGE[1]) / 2, 0.5), clarity: 0.8, sharp: 0.4, wave: null, stream: null };
       singers.set(sourceId, v);
     }
     if (!(d.volume > 0)) {
@@ -323,7 +344,7 @@ export function createVoiceBurst({ worldW }) {
     v.quiet = 0;
     v.on = true;
     v.volume = clamp01(d.volume);
-    v.loud = Math.max(v.loud, v.volume);
+    v.db = toDb(v.volume);
     v.clarity = d.clarity ?? v.clarity;
     v.sharp = d.brightness ?? v.sharp;
     v.wave = d.wave ?? v.wave;
@@ -361,6 +382,7 @@ export function createVoiceBurst({ worldW }) {
       swell: 0, // いまの声の強さ(大きさ用)
       held: 0, // 大きさを保っている秒数
       glow: 0, // 同じ(明るさ用)
+      power: 0, // 竜巻を回す力。すぐ上がり、惰性でゆっくり下がる
       pulses: [], // ここ少しの間の声の強さ。新しい順 { age, swell, glow, pitch }
       age: 0,
       open: 1, // 入口の開き。声が止まると閉じる
@@ -416,14 +438,14 @@ export function createVoiceBurst({ worldW }) {
     S.gone = clamp01(S.gone + (S.on ? -dt / 0.4 : dt / FADE_OUT));
 
     const opening = S.clock < MIN_LENGTH;
-    const wantRate = opening ? RUSH : S.on ? mix(1, mix(FLOW[0], FLOW[1], S.now[0]), smooth(clamp01((S.clock - MIN_LENGTH) / 0.6))) : GLIDE;
+    const wantRate = opening ? RUSH : S.on ? mix(1, mix(FLOW[0], FLOW[1], S.power), smooth(clamp01((S.clock - MIN_LENGTH) / 0.6))) : GLIDE;
     S.rate += (wantRate - S.rate) * near(S.on || opening ? 0.2 : BRAKE);
     S.open += ((S.on || opening ? 1 : 0) - S.open) * near(SETTLE);
     S.slid += dt * S.rate * (1 - S.open);
     S.turning += ((S.on ? 1 : 0) - S.turning) * near(SETTLE);
     S.turn += dt * S.turning;
-    // 角度は足していくだけなので、声の高さが変わっても跳ばず、なめらかに加速する。向きは、らせんが前へ進んで見えるほう
-    S.whirl -= Math.sign(S.twist) * dt * S.turning * mix(WHIRL[0], WHIRL[1], Math.pow(S.now[0], 1.5));
+    // 角度は足していくだけなので、声の大きさが変わっても跳ばず、なめらかに加速する。向きは、らせんが前へ進んで見えるほう
+    S.whirl -= Math.sign(S.twist) * dt * S.turning * mix(WHIRL[0], WHIRL[1], Math.pow(S.power, 1.3));
     if (S.on) {
       const pitch = feel(v.raw, v.usual);
       // 行きすぎないばね。すぐ動き始めて、やわらかく着く
@@ -441,13 +463,14 @@ export function createVoiceBurst({ worldW }) {
     S.slim = S.slim === null ? wantSlim : S.on ? S.slim + (wantSlim - S.slim) * near(0.8) : S.slim;
     if (S.on) S.lime += ((speaking > 1 ? 1 : 0) - S.lime) * near(0.5);
 
-    // いまの声の強さ。その人のいつもの大きさと比べる。声が止まったら、しぼませずに、そのまま保って消す
+    // いまの声の強さ。声が止まったら、しぼませずに、そのまま保って消す
     if (S.on) {
-      const want = clamp01((v.volume / Math.max(v.loud, 0.03) - 0.12) / 0.88);
+      const want = feelLoud(v.db, v.usualDb);
       S.held = want > S.swell - 0.02 ? 0 : S.held + dt;
       if (want > S.swell) S.swell += (want - S.swell) * near(PULSE_UP);
       else if (S.held > SIZE_HOLD) S.swell += (want - S.swell) * near(SIZE_DOWN);
       S.glow += (want - S.glow) * near(want > S.glow ? PULSE_UP : LIGHT_DOWN);
+      S.power += (want - S.power) * near(want > S.power ? SPIN_UP : SPIN_DOWN);
     }
     for (const p of S.pulses) p.age += dt;
     S.pulses.unshift({ age: 0, swell: S.swell, glow: S.glow, pitch: S.now[0] });
@@ -519,10 +542,11 @@ export function createVoiceBurst({ worldW }) {
       if (v.quiet > STALE) v.on = false;
       if (v.on) {
         speaking++;
-        v.loud += (v.volume - v.loud) * (1 - Math.exp(-dt / LOUD_TIME));
         v.known += dt;
-        v.usual += (v.raw - v.usual) * (1 - Math.exp(-dt / Math.min(OWN_TIME[1], OWN_TIME[0] + v.known)));
-      } else if (v.quiet > 20 && !v.stream) singers.delete(id); // しばらくは、いつもの高さを覚えておく
+        const learn = 1 - Math.exp(-dt / Math.min(OWN_TIME[1], OWN_TIME[0] + v.known));
+        v.usual += (v.raw - v.usual) * learn;
+        v.usualDb += (v.db - v.usualDb) * learn;
+      } else if (v.quiet > 20 && !v.stream) singers.delete(id); // しばらくは、いつもの高さと大きさを覚えておく
     }
     for (const S of [...streams]) {
       advance(S, dt, speaking);
