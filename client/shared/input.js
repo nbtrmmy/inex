@@ -1,3 +1,4 @@
+import { createSwing } from './motion.js';
 import { createPad } from './pad.js';
 import { createVoiceGate } from './voice-analysis.js';
 
@@ -87,6 +88,20 @@ function showMeter(stream) {
     peak = -100;
   };
 }
+function showSwing(swing) {
+  const box = document.createElement('pre');
+  box.style.cssText = 'position:fixed;left:12px;top:20%;margin:0;color:#fff;font:14px/1.6 monospace;pointer-events:none;z-index:10';
+  document.body.appendChild(box);
+  let best = { strength: 0, x: 0, y: 0, z: 0 }, at = 0, drawn = 0;
+  // 少し前までの、いちばん強かった振りを、読めるように残す
+  return (hand, now) => {
+    if (hand.strength >= best.strength || now - at >= 800) { best = hand; at = now; }
+    if (now - drawn < 60) return; // 角度は、いまの値
+    drawn = now;
+    const say = (n, plus, minus) => `${n >= 0 ? plus : minus} ${Math.abs(n).toFixed(2)}`;
+    box.textContent = `振り   ${best.strength.toFixed(2)}\n${say(best.x, '右', '左')}\n${say(best.y, '上', '下')}\n${say(best.z, '手前', '奥')}\n傾き   ${say(hand.roll, '右', '左')}\n前後   ${say(hand.pitch, '奥', '手前')}\nひねり ${say(hand.twist, '右', '左')}\n符号 ${swing.sign() < 0 ? '逆(iPhone)' : '規格どおり'}`;
+  };
+}
 async function startMotion() {
   try {
     if (typeof DeviceMotionEvent === 'undefined') {
@@ -96,16 +111,32 @@ async function startMotion() {
       const permission = await DeviceMotionEvent.requestPermission();
       if (permission !== 'granted') throw new Error('denied');
     }
-    let last = -Infinity;
+    const SEND_MS = 32; // 送る間隔
+    const swing = createSwing();
+    // 確認用(/input?move=1): 手の動きが、どの向きと読まれているかを出す
+    const meter = new URLSearchParams(location.search).get('move') === '1' ? showSwing(swing) : null;
+    let last = -Infinity, before = null, moving = false;
+    const stop = () => {
+      if (!moving) return;
+      moving = false;
+      send('shake', { strength: 0, x: 0, y: 0, z: 0 });
+    };
+    document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
     window.addEventListener('devicemotion', event => {
+      const now = performance.now(), dt = before === null ? 0 : (now - before) / 1000;
+      before = now;
       if (document.hidden) return;
-      const a = event.accelerationIncludingGravity;
-      if (!a || ![a.x, a.y, a.z].every(Number.isFinite)) return;
-      const now = performance.now();
-      if (now - last < 100) return;
+      const hand = swing.step(event.acceleration, event.accelerationIncludingGravity, dt, event.rotationRate);
+      if (!hand) return;
+      meter?.(hand, now);
+      // 振っていないときは送らない。手を止めても、スクリーンに光が残っている間は、角度を送り続ける
+      if (!hand.awake) { stop(); return; }
+      // 振り始めはすぐ送り、続いている間は、間隔ごとに、いまの向き・強さ・角度を送る
+      if (now - last < SEND_MS) return;
       last = now;
-      const strength = Math.min(1, Math.max(0, (Math.abs(Math.hypot(a.x, a.y, a.z) - 9.81) - 1) / 15));
-      if (strength > 0) send('shake', { strength });
+      moving = true;
+      const { awake, ...data } = hand;
+      send('shake', data);
     });
   } catch {
     notes.add('振る操作を使うには動きへのアクセスを許可して再読み込み');

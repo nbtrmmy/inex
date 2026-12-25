@@ -24,6 +24,46 @@ for (const event of ['voice', 'shake', 'draw', 'draw-clear', 'source-left']) {
   socket.on(event, data => experience.receive(event, data));
 }
 
+// スマホを振らずに試す: スペースキー(?keys=1 のときは、スペースは声に使うので S キー)を押している間、マウスの動きを手の振りとして扱う。
+// 離したあと、光が残っている間は、マウスの位置がスマホの角度になる(左右 = 傾き、上下 = 前後の傾き、ホイール = ひねり)。
+// この画面の中だけで動き、サーバーへは送らない
+{
+  const shakeKey = new URLSearchParams(location.search).get('keys') === '1' ? 'KeyS' : 'Space';
+  const FULL = 5; // 1 秒に画面の高さの何倍動かしたら、いちばん強い振りか
+  let timer = null, tilt = null, until = 0, twist = 0, px = 0.5, py = 0.5, mx = 0, my = 0, last = 0;
+  const send = (x, y) => experience.receive('shake', { sourceId: 'hand', x, y, z: 0, roll: timer === null ? px * 2 - 1 : 0, pitch: timer === null ? 1 - py * 2 : 0, twist });
+  const stop = () => {
+    if (timer === null) return;
+    clearInterval(timer);
+    timer = null;
+    until = performance.now() + 2600;
+    tilt ??= setInterval(() => {
+      twist *= 0.98;
+      if (timer === null) send(0, 0);
+      if (performance.now() < until || timer !== null) return;
+      clearInterval(tilt);
+      tilt = null;
+    }, 32);
+  };
+  addEventListener('wheel', event => { twist = Math.max(-1, Math.min(1, twist + event.deltaY / 600)); }, { passive: true });
+  addEventListener('pointermove', event => { mx += event.movementX; my += event.movementY; px = event.clientX / innerWidth; py = event.clientY / innerHeight; });
+  addEventListener('keydown', event => {
+    if (event.code !== shakeKey) return;
+    event.preventDefault();
+    if (timer !== null) return;
+    mx = my = 0;
+    last = performance.now();
+    timer = setInterval(() => {
+      const now = performance.now(), k = 1000 / Math.max(1, now - last) / innerHeight / FULL;
+      send(mx * k, -my * k);
+      mx = my = 0;
+      last = now;
+    }, 24);
+  });
+  addEventListener('keyup', event => { if (event.code === shakeKey) stop(); });
+  addEventListener('blur', stop);
+}
+
 // 声を出さずに試す(開発用): /display?keys=1。この画面の中だけで動き、サーバーへは送らない
 //   スペースを押している間 = 声 / マウスの上下 = 声の高さ(上が高い) / 左右 = 声の大きさ(右が大きい。-36〜-14 dB)
 if (new URLSearchParams(location.search).get('keys') === '1') {
