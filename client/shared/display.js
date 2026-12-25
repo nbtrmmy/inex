@@ -42,7 +42,7 @@ if (new URLSearchParams(location.search).get('keys') === '1') {
     timer = null;
     experience.receive('voice', { sourceId: 'keys', volume: 0 });
   };
-  addEventListener('pointermove', event => { x = event.clientX / innerWidth; y = event.clientY / innerHeight; });
+  addEventListener('pointermove', event => { x = event.clientX / innerWidth; y = event.clientY / innerHeight; if (timer !== null) speak(); });
   addEventListener('keydown', event => {
     if (event.code !== 'Space') return;
     event.preventDefault();

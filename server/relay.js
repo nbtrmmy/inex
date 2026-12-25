@@ -3,7 +3,7 @@ export function attachRelay(io, { canDisplay = () => true, onDisplayJoin = () =>
 // Each connection gets its own hue. The golden-ratio step keeps neighbouring participants' colours far apart.
 let joined = 0;
 const nextHue = () => Math.round(((joined++ * 0.618034) % 1) * 1000) / 1000;
-const limits = { shake: 100, voice: 35, draw: 12, 'draw-clear': 500 };
+const limits = { shake: 100, voice: 20, draw: 12, 'draw-clear': 500 };
 const valid01 = n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1;
 const WAVE_N = 32;
 const validWave = w => Array.isArray(w) && w.length === WAVE_N && w.every(v => typeof v === 'number' && Number.isFinite(v) && v >= -1 && v <= 1);
@@ -39,6 +39,7 @@ io.on('connection', socket => {
   if (!local) participants.add(socket.id);
   console.log('接続:', socket.id);
   const last = new Map();
+  let speaking = false;
   const hue = nextHue();
   socket.emit('assigned', { hue });
 
@@ -54,9 +55,13 @@ io.on('connection', socket => {
     socket.on(eventName, payload => {
       if (!valid[eventName](payload)) return;
       const now = Date.now();
-      const throttled = eventName !== 'draw' || payload.type === 'move';
+      // 声が止まった知らせは、間が短くても必ず届ける(続けて何度も来た分は、ほかと同じように間引く)
+      const stopped = eventName === 'voice' && payload.volume === 0 && speaking;
+      if (eventName === 'voice' && payload.volume === 0) speaking = false;
+      const throttled = !stopped && (eventName !== 'draw' || payload.type === 'move');
       if (throttled && now - (last.get(eventName) ?? -Infinity) < limits[eventName]) return;
       last.set(eventName, now);
+      if (eventName === 'voice') speaking = payload.volume > 0;
       stats.events++;
       io.to('displays').emit(eventName, { ...pick[eventName](payload ?? {}), sourceId: socket.id, hue });
     });

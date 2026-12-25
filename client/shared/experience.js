@@ -17,7 +17,8 @@ export function createExperience() {
 
   // ---------- Scene ----------
   const WORLD_H = 10; // ワールドの高さ(横幅は画面比率で決まる)
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  // 光のにじみがあるときは、別の画像に描いてから画面へ写すので、画面側のアンチエイリアスは働かない(重くなるだけなので切る)
+  const renderer = new THREE.WebGLRenderer({ antialias: new URLSearchParams(location.search).get('bloom') === '0' });
   // 描画解像度は常に 2 倍(スーパーサンプリング)。1 ピクセル以下の細かい粒を、縮小でなめらかに混ぜて「すりつぶした」細かさにする。重い機材は ?pr=1.5 や ?pr=1 で下げる
   const PR = Number(new URLSearchParams(location.search).get('pr')) || 2;
   renderer.setPixelRatio(PR);
@@ -1782,8 +1783,13 @@ export function createExperience() {
   });
 
   // ---------- Loop ----------
+  // 1 秒 60 回までにそろえる。120 回の画面では、重いときに間隔がばらついてカクついて見え、熱もたまるため。?fps=120 で変えられる
+  const FRAME_MS = 1000 / (Number(new URLSearchParams(location.search).get('fps')) || 60);
+  let lastFrame = -Infinity;
   const clock = new THREE.Clock();
-  renderer.setAnimationLoop(() => {
+  renderer.setAnimationLoop((frameAt) => {
+    if (frameAt - lastFrame < FRAME_MS - 5) return; // 余裕をとる(75 回の画面で半分に落ちないように)
+    lastFrame = frameAt;
     const dt = clock.getDelta(),
       t = clock.elapsedTime,
       now = performance.now();

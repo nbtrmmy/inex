@@ -8,12 +8,13 @@ import { FLOOR_Y } from './floor.js';
 //                 → 声の移り変わりが、波の長さ方向にそのまま残る
 //  - いまの声の強さ: 入口から向こう側まで、ふるえのように一気に走り抜ける。声の一つ一つに、波全体がすぐ応える
 //                    声の大きさ = 竜巻を回す力。大きな声は、プロペラのように羽根を立てて速く回り、前へ進み、粒を振り飛ばす。弱まると惰性で落ちる
+//  - つながり   : はじまりと終わりは、すぐ分かるように速く。その間の変化は、1 本の動きとしてなめらかに(全部、同じばねで動く)
 //                    高い声では特に激しい。小さいと細く静かな糸、大きいと巻きがほどけるように開き、粒が渦の腕を引いて飛ぶ
 //                    同じ山がくり返さないように、太さ・羽根・巻きをふぞろいにし、中に速く回る細い芯を通す
 //  - 急に大きく : 衝撃が、入口から向こう側まで波を走り抜ける
 //  - いまの声の高さ: 竜巻の形。低いと、下で太く、ゆるく巻く。高いと、上で細く、細かく巻く(回る速さは、高さでは変わらない)
 //  - 短い間     : 消えかけた同じ波が、続きを話すとまた戻る(新しい波にはならない)
-//  - 声のあと   : 回転は止まり、ふくらんだ形のまま、進んでいた向きへ減速しながら滑り、ふわっと消える
+//  - 声のあと   : 止まった瞬間から暗くなり始め、回転は止まり、ふくらんだ形のまま、進んでいた向きへ減速しながら滑り、粒がほどけて、ふわっと消える
 //  - 話すたび   : 入ってくる側・高さ・傾き・ねじれが変わる
 //  - 人が増える : それぞれの波が画面いっぱいに重なり、濃く、複雑になる(大きさの上限も粒の数も、全員同じ)
 // しくみ: 波ごとに「声の記録」(時間の目盛り × 特徴)を 1 枚の表に持つ。粒は入口で生まれ、生まれた瞬間の声を記録から読んで、流れていく
@@ -25,18 +26,31 @@ const COUNT = CHUNK * CHUNKS;
 const STREAMS = 96; // 同時に出せる波の数(消えかけのものも入れて)
 
 // 時間
-const FADE_IN = 0.1; // ふわっと現れるまでの秒数
-const FADE_OUT = 1.0; // 声が止まってから、消えきるまでの秒数
+const FADE_IN = 0.06; // ふわっと現れるまでの秒数
+const FADE_OUT = 0.65; // 声が止まってから、消えきるまでの秒数
+const FADE_CURVE = 1.25; // 消え方。大きいほど、止まった瞬間にすぐ暗くなり、最後はゆっくり消える(1 = まっすぐ)
+const FADE_BACK = 0.15; // 短い間(ま)のあと、同じ波が戻ってくるまでの秒数。話の切れ目で、ちらつかないように
 const JOIN = 0.5; // この秒数までの間(ま)なら、同じ波の続きになる
 const TRAVEL = 1.2; // 入口から向こう側まで流れる時間(伸びるときの速さで)
 const EASE = 0.55; // 小さいほど、はじめに速く伸びて、先でゆっくりになる
-const RUSH = 2; // 入ってくるときの速さ(ふだんの何倍か)。大きいほど、声を出した瞬間に応える
+const RUSH = 3; // 入ってくるときの速さ(ふだんの何倍か)。大きいほど、声を出した瞬間に応える
 const FLOW = [0.4, 1.2]; // 伸びきったあと、話し続けている間の流れの速さ(伸びるとき = 1)[小さな声, 大きな声]。大きな声ほど、前へ押し進める
-const SETTLE = 0.12; // 声が止まってから、回転が止まり、入口が閉じるまでの速さ(秒)
+const SETTLE = 0.1; // 声が止まってから、回転が止まり、入口が閉じるまでの速さ(秒)
 // 声が止まったあとの進み方。マニュアル車のエンジンブレーキのように、離した瞬間からぐっと減速し、止まりきらずに進む
-const BRAKE = 0.22; // 減速にかかる時間(秒)。小さいほど強くブレーキがかかる
+const BRAKE = 0.16; // 減速にかかる時間(秒)。小さいほど強くブレーキがかかる
 const GLIDE = 0.05; // 減速したあとに残る速さ(単位は FLOW と同じ)
+const HEAD_START = 0.06; // 始まったとき、もう入ってきている分(流れの時間)。波の先頭は薄くて見えないので、その分の待ちをなくす
 const MIN_LENGTH = 0.7; // 短い一言でも、これだけの長さの波になる
+
+// 話している間の変化は、全部、行きすぎない同じばねで追いかける(すぐ動き始めて、やわらかく着く)。数字が大きいほど速い。約 4 ÷ 数字 = 9 割まで届く秒数
+const EASE_PITCH = 16; // 声の高さ → 波の高さと太さ
+const EASE_LOUD = [10, 18]; // 声の大きさ → 太さ [弱まるとき, 強まるとき]
+const EASE_LIGHT = [12, 18]; // 声の大きさ → 明るさ
+const EASE_SPIN = [8, 18]; // 声の大きさ → 回る力。弱まるときは、惰性が残る
+const EASE_WIND = 4.2; // 巻きのきつさ。高さよりゆっくり追いかけて、巻き上がり、ほどける(速いと、波全体がむちのように振り回される)
+const EASE_START = 45; // 話し始めは速い。はじめから、その声の大きさと高さで入ってくる
+const START_TIME = 0.3; // この秒数をかけて、上の速さから、ふだんの速さへ移る
+const CARRY = 0.07; // 変化の途中で声が止まったとき、その動きが続く長さ(秒)
 
 // いまの声の強さが、波全体を走り抜けるふるえ
 const PULSE = 1; // 強さ。0 = なし
@@ -46,8 +60,6 @@ const PULSE_LIGHT = [0.6, 1.3]; // 明るさ
 const PULSE_WAVE = [0.6, 1.3]; // 波の大きさ
 // 声の大きさ = 竜巻を回す力
 const WHIRL = [0.4, 11]; // 回る速さ(ラジアン/秒)[小さな声, 大きな声]
-const SPIN_UP = 0.08; // 声が強くなったとき、回り始める速さ(秒)
-const SPIN_DOWN = 0.4; // 声が弱くなったとき、惰性で落ちていく速さ(秒)
 const COIL_BLADE = 0.12; // 小さくても高い声なら、巻きが見えるように出しておく羽根の強さ(大きな声 = 1)
 const FLING = 1.5; // 大きな声のとき、羽根の先から、回る向きへ振り飛ばされる粒の広がり
 // 高い声 × 大きな声。細い形では大きさの変化が見えにくいので、思いきり暴れさせる
@@ -72,12 +84,8 @@ const EDGE = [0.35, 0.5]; // 大きな声で、羽根の先が重なる所を、
 // 急に声が大きくなったときの衝撃
 const HIT = [0.25, 0.8]; // ふくらむ割合 [低い声, 高い声]
 const HIT_TRAVEL = 0.35; // 入口から向こう側まで走る秒数
-const HIT_UP = 0.02; // 立ち上がる速さ(秒)
+const HIT_UP = 0.05; // 立ち上がる速さ(秒)
 const HIT_DOWN = 0.12; // 消える速さ(秒)。大きいほど、長いこぶになる
-const PULSE_UP = 0.025; // 強くなるときの速さ(秒)
-const SIZE_HOLD = 0.2; // 声が弱くなっても、この秒数は大きさを保つ(声は止まる直前に自然に小さくなるので、先にしぼまないように)
-const SIZE_DOWN = 0.35; // 大きさが戻る速さ(秒)
-const LIGHT_DOWN = 0.12; // 明るさが戻る速さ(秒)
 // 声の大きさは、耳の感じ方に近い dB で扱う(0 = 最大)
 const LOUD_RANGE = [-36, -16]; // この範囲を、小さな声 → 大きな声とする。小さい側は、声が始まる大きさ(voice-analysis.js の OPEN_DB)に合わせる
 const OWN_LOUD = 0.4; // 「その人のいつもの大きさ」からの差を、どれだけ混ぜるか。小さな声の人も、大きな声の人も、同じように動く
@@ -96,8 +104,7 @@ const STRANDS = 3; // らせんの帯(プロペラの羽根)の数(整数)
 const GATHER = 0.7; // 羽根が立ったとき、粒をどれだけ帯へ寄せるか(0 = 均一。1 に近いほど、はっきりした線になってしまう)
 const RIDGE = 0.17; // 帯の盛り上がり(太さに対する割合)
 const WOBBLE = 0.13; // 高い声のとき、軸のゆれ。大きくすると、ヘビのように見えてしまう
-const PITCH_EASE = 11; // 高さの変化を追うばね。大きいほど速い(11 = すぐ動き始め、約 0.5 秒でやわらかく落ち着く)
-const PITCH_TRAVEL = 0.45; // 高さの変化が、入口から向こう側まで伝わる秒数(強さのふるえは PULSE_TRAVEL)
+const PITCH_TRAVEL = 0.16; // 高さの変化が、入口から向こう側まで伝わる秒数
 const OLD_WAVE = 0.45; // 生まれたときの声の波(旋律の跡)を、どれだけ残すか
 const CONTRAST = 1.9; // 高い・低いの差を、どれだけ強めるか
 const Y_SPREAD = [0.25, 1.8]; // 波ごとの、でたらめな高さのずれ [1 人, 大勢]。1 人のときは、声の高さが分かるよう小さく
@@ -113,7 +120,8 @@ const SPEECH = [0.13, 0.62];
 const OWN = 0.6; // 「その人のいつもの高さ」からの上がり下がりを、どれだけ混ぜるか
 const OWN_RANGE = 0.1; // いつもの高さから、これだけ離れたら最大(約 5 半音)
 const OWN_TIME = [3, 12]; // いつもの高さと大きさを覚える時間(秒)[はじめ, 慣れたあと]
-const JUMP = 0.2; // 一度にこれ以上(約 9 半音)とんだら、聞きまちがいかもしれないので、次の声でも同じなら信じる
+const JUMP = 0.2; // 一度にこれ以上(約 9 半音)とんだら、聞きまちがいかもしれないので、少しあとの声でも同じなら信じる
+const JUMP_WAIT = 0.03; // その「少しあと」の秒数。すぐあとの、ほとんど同じ音で確かめても意味がないため
 const PRINT = 0.5; // その人の声の波形を、どれだけ形に混ぜるか
 
 const ALONE = 0.55; // 1 人が使える粒の割合。人が増えると全部に近づく
@@ -196,7 +204,7 @@ const VERT = /* glsl */ `
     r *= puff * arm * mix(1.0, ${f(CORE[0])}, core);
     r *= (1.0 + mix(${f(RIDGE)}, ${f(WILD_RIDGE)}, wild) * blade * edge) * mix(1.0, 0.7 + 0.55 * s, coil);
     // 向こう側(s = 1)を基準に巻く。声が上がって巻きが増えるとき、回っている向きへ巻き上がる
-    float wind = (1.0 + ${f(CORE[1] - 1)} * core) * (s - 1.0) * mix(twist * 2.4, sign(twist) * ${f(WRAPS * 2 * Math.PI)}, coil);
+    float wind = (1.0 + ${f(CORE[1] - 1)} * core) * (s - 1.0) * mix(twist * 2.4, sign(twist) * ${f(WRAPS * 2 * Math.PI)}, info(3).w);
     // 巻きのきつい所と、ゆるい所が、波の上をゆっくり動いていく
     wind += wild * sign(twist) * ${f(UNEVEN)} * (sin(6.28318 * (s * 1.3 - turned * 0.3) + phase * 3.0) + 0.45 * sin(6.28318 * (s * 2.6 + turned * 0.2) - phase * 8.0));
     float turn = ang + wind + spin;
@@ -381,7 +389,7 @@ export function createVoiceBurst({ worldW }) {
       if (!(d.volume > 0)) return;
       const raw = d.pitch ?? 0.5;
       // いつもの高さは、まだ分からない。話し声の真ん中との間から始める(最初の一声から、高い・低いが分かる)
-      v = { on: false, quiet: 0, usual: mix(raw, (SPEECH[0] + SPEECH[1]) / 2, 0.5), known: 0, raw, odd: null, volume: 0, db: 0, usualDb: mix(toDb(d.volume), (LOUD_RANGE[0] + LOUD_RANGE[1]) / 2, 0.5), clarity: 0.8, sharp: 0.4, wave: null, stream: null };
+      v = { on: false, quiet: 0, usual: mix(raw, (SPEECH[0] + SPEECH[1]) / 2, 0.5), known: 0, raw, odd: null, oddAge: 0, volume: 0, db: 0, usualDb: mix(toDb(d.volume), (LOUD_RANGE[0] + LOUD_RANGE[1]) / 2, 0.5), clarity: 0.8, sharp: 0.4, wave: null, stream: null };
       singers.set(sourceId, v);
     }
     if (!(d.volume > 0)) {
@@ -389,8 +397,10 @@ export function createVoiceBurst({ worldW }) {
       return;
     }
     const heard = d.pitch ?? v.raw;
-    if (v.on && Math.abs(heard - v.raw) > JUMP && (v.odd === null || Math.abs(heard - v.odd) > JUMP / 2)) v.odd = heard;
-    else {
+    if (v.on && Math.abs(heard - v.raw) > JUMP && (v.odd === null || Math.abs(heard - v.odd) > JUMP / 2)) {
+      v.odd = heard;
+      v.oddAge = 0;
+    } else if (v.on && Math.abs(heard - v.raw) <= JUMP || v.odd === null || v.oddAge >= JUMP_WAIT) {
       v.raw = heard;
       v.odd = null;
     }
@@ -430,10 +440,9 @@ export function createVoiceBurst({ worldW }) {
       by: v,
       row: freeRows.pop(),
       on: true,
-      clock: 0, // 流れの時間
+      clock: HEAD_START, // 流れの時間
       rate: RUSH,
       swell: 0, // いまの声の強さ(大きさ用)
-      held: 0, // 大きさを保っている秒数
       glow: 0, // 同じ(明るさ用)
       calm: feelLoud(v.db, v.usualDb), // 少し前までの声の強さ。これを急に超えたら、衝撃になる
       hit: 0, // 衝撃の強さ
@@ -447,11 +456,17 @@ export function createVoiceBurst({ worldW }) {
       inner: 0, // 芯が、外側より余分に回った角度
       turning: 1, // 回る速さ。声が止まると 0 へ
       pause: 0,
-      level: 0,
+      level: 0, // 見えている濃さ
+      from: 0, // 話し始めた・止まったときの濃さ
+      since: 0, // 話し始めて・止まってからの秒数
+      again: false, // 短い間のあとの続きか
       gone: 0,
       env: 0.75,
-      drift: 0, // 声の高さが動いている速さ
-      now: [feel(v.raw, v.usual), v.sharp, v.clarity],
+      now: feel(v.raw, v.usual), // 声の高さ
+      wind: feel(v.raw, v.usual) ** 2, // 巻きのきつさ
+      speed: { swell: 0, glow: 0, power: 0, now: 0, wind: 0 }, // それぞれが、いま動いている速さ
+      sharp: v.sharp,
+      clear: v.clarity,
       wave: Array.from({ length: 16 }, (_, i) => wavePoint(v, i)),
       ripple: 0, // 波の位相
       step: -1, // 書き終えた目盛り
@@ -472,10 +487,10 @@ export function createVoiceBurst({ worldW }) {
     const last = Math.floor(S.clock / STEP) + 1;
     for (let j = Math.max(0, S.step + 1); j <= last; j++) {
       const o = (S.row * TEX_W + (j % STEPS) * CELLS) * 4;
-      table[o] = S.now[0];
+      table[o] = S.now;
       table[o + 1] = S.env;
-      table[o + 2] = clamp01(S.now[1] * 1.2);
-      table[o + 3] = clamp01(S.now[2] * 1.25 - 0.2);
+      table[o + 2] = clamp01(S.sharp * 1.2);
+      table[o + 3] = clamp01(S.clear * 1.25 - 0.2);
       table[o + 4] = S.ripple + (j * STEP - before) * turns;
       table[o + 5] = S.slid;
       table[o + 6] = S.open;
@@ -484,14 +499,31 @@ export function createVoiceBurst({ worldW }) {
     }
     S.step = last - 1; // 次の目盛りは、着くまで書き直す
   }
+  // 行きすぎないばね。動いている速さを覚えているので、行き先が変わっても、動きが途切れない
+  function follow(S, key, to, ease, dt) {
+    const rate = mix(Math.max(ease, EASE_START), ease, smooth(clamp01(S.age / START_TIME))),
+      off = S[key] - to,
+      push = (S.speed[key] + rate * off) * dt,
+      left = Math.exp(-rate * dt);
+    S.speed[key] = (S.speed[key] - rate * push) * left;
+    S[key] = clamp01(to + (off + push) * left);
+  }
   function advance(S, dt, speaking) {
     const v = S.by,
       near = (time) => 1 - Math.exp(-dt / time);
-    S.on = v.on && v.stream === S;
+    const on = v.on && v.stream === S;
+    if (on !== S.on) {
+      // 話し始めた・止まった。濃さは、いまの所から続ける
+      S.again = on;
+      S.from = S.level;
+      S.since = 0;
+    }
+    S.on = on;
+    S.since += dt;
     S.age += dt;
     S.pause = S.on ? 0 : S.pause + dt;
     if (S.pause > JOIN && v.stream === S) v.stream = null; // 次に話したら、新しい波
-    S.level = clamp01(S.level + (S.on ? dt / FADE_IN : -dt / FADE_OUT));
+    S.level = S.on ? mix(S.from, 1, smooth(clamp01(S.since / (S.again ? FADE_BACK : FADE_IN)))) : S.from * Math.pow(1 - clamp01(S.since / FADE_OUT), FADE_CURVE);
     S.gone = clamp01(S.gone + (S.on ? -dt / 0.4 : dt / FADE_OUT));
 
     const opening = S.clock < MIN_LENGTH;
@@ -502,51 +534,50 @@ export function createVoiceBurst({ worldW }) {
     S.turning += ((S.on ? 1 : 0) - S.turning) * near(SETTLE);
     S.turn += dt * S.turning;
     // 角度は足していくだけなので、声の大きさが変わっても跳ばず、なめらかに加速する。向きは、らせんが前へ進んで見えるほう
-    const spin = Math.sign(S.twist) * dt * S.turning * mix(WHIRL[0], mix(WHIRL[1], WILD_SPIN, S.now[0] * S.now[0]), Math.pow(S.power, 1.3));
+    const spin = Math.sign(S.twist) * dt * S.turning * mix(WHIRL[0], mix(WHIRL[1], WILD_SPIN, S.now * S.now), Math.pow(S.power, 1.3));
     S.whirl -= spin;
     S.inner -= spin * CORE[2];
     if (S.on) {
-      const pitch = feel(v.raw, v.usual);
-      // 行きすぎないばね。すぐ動き始めて、やわらかく着く
-      const off = S.now[0] - pitch,
-        push = (S.drift + PITCH_EASE * off) * dt,
-        ease = Math.exp(-PITCH_EASE * dt);
-      S.drift = (S.drift - PITCH_EASE * push) * ease;
-      S.now[0] = clamp01(pitch + (off + push) * ease);
-      S.now[1] += (v.sharp - S.now[1]) * near(0.1);
-      S.now[2] += (v.clarity - S.now[2]) * near(0.1);
+      const pitch = feel(v.raw, v.usual),
+        want = feelLoud(v.db, v.usualDb),
+        pace = ([down, up], key) => (want > S[key] ? up : down);
+      follow(S, 'now', pitch, EASE_PITCH, dt);
+      follow(S, 'wind', S.now * S.now, EASE_WIND, dt);
+      follow(S, 'swell', want, pace(EASE_LOUD, 'swell'), dt);
+      follow(S, 'glow', want, pace(EASE_LIGHT, 'glow'), dt);
+      follow(S, 'power', want, pace(EASE_SPIN, 'power'), dt);
+      S.sharp += (v.sharp - S.sharp) * near(0.1);
+      S.clear += (v.clarity - S.clear) * near(0.1);
       for (let i = 0; i < 16; i++) S.wave[i] += (wavePoint(v, i) - S.wave[i]) * near(0.25);
+      // 急に大きくなったときの衝撃。話し始めは、ふわっと入るので、そのあとから
+      S.calm += (want - S.calm) * near(0.15);
+      const push = clamp01((want - S.calm) * 1.6) * smooth(clamp01((S.age - 0.3) / 0.2));
+      S.hit += (push - S.hit) * near(push > S.hit ? HIT_UP : HIT_DOWN);
+    } else {
+      // 声が止まったら、しぼませずに、そのまま保って消す。変化の途中だったら、その動きをやわらかく止める
+      for (const key in S.speed) {
+        S[key] = clamp01(S[key] + S.speed[key] * dt);
+        S.speed[key] *= 1 - near(CARRY);
+      }
+      S.hit *= 1 - near(HIT_DOWN);
     }
     if (S.on) S.env += (0.8 + 0.2 * Math.pow(v.volume, 0.45) - S.env) * near(0.08); // 声が止まったら、そのまま保つ
     const wantSlim = mix(1, SLIM, 1 - Math.exp(-Math.max(0, speaking - 1) / 6));
     S.slim = S.slim === null ? wantSlim : S.on ? S.slim + (wantSlim - S.slim) * near(0.8) : S.slim;
     if (S.on) S.lime += ((speaking > 1 ? 1 : 0) - S.lime) * near(0.5);
 
-    // いまの声の強さ。声が止まったら、しぼませずに、そのまま保って消す
-    if (S.on) {
-      const want = feelLoud(v.db, v.usualDb);
-      S.held = want > S.swell - 0.02 ? 0 : S.held + dt;
-      if (want > S.swell) S.swell += (want - S.swell) * near(PULSE_UP);
-      else if (S.held > SIZE_HOLD) S.swell += (want - S.swell) * near(SIZE_DOWN);
-      S.glow += (want - S.glow) * near(want > S.glow ? PULSE_UP : LIGHT_DOWN);
-      S.power += (want - S.power) * near(want > S.power ? SPIN_UP : SPIN_DOWN);
-      S.calm += (want - S.calm) * near(0.15);
-      // 話し始めは、ふわっと入る。衝撃は、そのあとから
-      const push = clamp01((want - S.calm) * 1.6) * smooth(clamp01((S.age - 0.3) / 0.2));
-      S.hit += (push - S.hit) * near(push > S.hit ? HIT_UP : HIT_DOWN);
-    } else S.hit *= 1 - near(HIT_DOWN);
     for (const p of S.pulses) p.age += dt;
-    S.pulses.unshift({ age: 0, swell: S.swell, glow: S.glow, pitch: S.now[0], hit: S.hit });
+    S.pulses.unshift({ age: 0, swell: S.swell, glow: S.glow, pitch: S.now, hit: S.hit });
     while (S.pulses.length > 2 && S.pulses[S.pulses.length - 2].age > Math.max(PULSE_TRAVEL, PITCH_TRAVEL, HIT_TRAVEL)) S.pulses.pop();
     const crowd = (1 - S.slim) / (1 - SLIM);
     const before = S.clock,
-      turns = mix(CYCLES[0], CYCLES[1], S.now[0]) / TRAVEL;
+      turns = mix(CYCLES[0], CYCLES[1], S.now) / TRAVEL;
     S.clock += dt * S.rate;
     record(S, before, turns);
     S.ripple += (S.clock - before) * turns;
 
     const o = (S.row * TEX_W + STEPS * CELLS) * 4;
-    table.set([S.clock, smooth(S.level), S.gone, S.side, S.y * mix(Y_SPREAD[0], Y_SPREAD[1], crowd), S.tilt * mix(1, FAN, crowd), S.curl, S.twist, S.phase, S.turn, S.slim, S.lime, S.slid, S.whirl, S.inner], o);
+    table.set([S.clock, S.level, S.gone, S.side, S.y * mix(Y_SPREAD[0], Y_SPREAD[1], crowd), S.tilt * mix(1, FAN, crowd), S.curl, S.twist, S.phase, S.turn, S.slim, S.lime, S.slid, S.whirl, S.inner, S.wind], o);
     // 入口からの道のりの分だけ、前の声を並べる
     const strips = [['swell', PULSE_TRAVEL], ['glow', PULSE_TRAVEL], ['pitch', PITCH_TRAVEL], ['hit', HIT_TRAVEL]];
     strips.forEach(([key, travel], strip) => {
@@ -602,6 +633,7 @@ export function createVoiceBurst({ worldW }) {
     let speaking = 0;
     for (const [id, v] of singers) {
       v.quiet += dt;
+      v.oddAge += dt;
       if (v.quiet > STALE) v.on = false;
       if (v.on) {
         speaking++;

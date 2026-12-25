@@ -10,7 +10,7 @@ export const WAVE_N = 32;
 //  - 始まる: はっきり大きい + まわりの騒音よりずっと大きい + 音程がある、がそろって、少し続いたとき
 //  - 続く  : 始まりより小さくなっても通す。「し」「す」のような音程のない音も、短ければ続きとみなす
 //  - 止まる: 小さくなってから、少し待って閉じる
-const SEND_EVERY = 48; // 話している間、声を送る間隔 (ms)
+const SEND_EVERY = 32; // 話している間、声を送る間隔 (ms)
 const CHECK_EVERY = 15; // 静かな間、声が始まったか調べる間隔 (ms)
 const OPEN_DB = -36; // これより小さい音では始まらない。大きくする(-30 など)ほど、反応しにくい
 const ABOVE_NOISE = 12; // まわりの騒音より、これだけ大きければ始まる (dB)
@@ -70,6 +70,7 @@ export function createVoiceGate() {
     }
     state.open = true;
     pitch = voice.pitch;
+    voice.volume = Math.min(1, round3(newestRms(samples, 1024) * 5)); // 音の高さより短い区間(約 21 ms)で測る。声の強弱に、すぐ応えるように
     voice.volume = Math.max(voice.volume, 0.01); // 0 は「止まった」の意味なので、話している間は送らない
     return voice;
   }

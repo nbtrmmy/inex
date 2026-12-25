@@ -135,6 +135,13 @@ test('relay identifies senders, preserves rapid start/end, rejects invalid input
   a('voice', { volume: 0.5, pitch: 0.4, clarity: 0.9, brightness: 0.3, wave: Array(32).fill(0.5), extra: 'x' });
   assert.deepEqual(Object.keys(sent.at(-1).data).sort(), ['brightness', 'clarity', 'hue', 'pitch', 'sourceId', 'volume', 'wave']);
   sent.pop();
+  // 声が止まった知らせは、直前の声との間が短くても、必ず届く。続けて来た分は間引く
+  a('voice', { volume: 0 });
+  assert.equal(sent.at(-1).data.volume, 0);
+  const stopped = sent.length;
+  a('voice', { volume: 0 });
+  assert.equal(sent.length, stopped);
+  sent.pop();
   a('draw-clear');
   assert.equal(sent.at(-1).data.sourceId, 'a');
   b('disconnect');
