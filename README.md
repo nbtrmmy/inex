@@ -40,7 +40,7 @@ IPv6 のみのネットワークでは `HOST=:: npm run lan`。
 ## 確認
 
 同時参加はスマホ 150 台まで(`MAX_CLIENTS` で変更可。超えた端末には「満員」と表示)。
-`npm run voice-demo` で擬似スマホが歌い、声の表現(泡)をスマホなしで確認できます。
+`npm run voice-demo` で擬似スマホが歌い、声の表現(声が画面の外から流れ込ませる、粒の波)をスマホなしで確認できます。`/display?voice=0` で声の表現を消せます。
 `npm run load-test` で擬似スマホによる負荷テストができます(手順は [docs/event-runbook.md](docs/event-runbook.md))。
 
 

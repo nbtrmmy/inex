@@ -79,8 +79,11 @@ function behave(socket) {
       socket.emit('draw', { type: 'move', x, y }); sent.draw++;
     }
   });
-  // 声: 10Hz(サーバーの間引きにかからないよう少し間をあける)
-  every(105, () => { socket.emit('voice', { volume: Math.random() * 0.6 }); sent.voice++; });
+  // 声: 約 20Hz
+  every(50, () => { // 本物のスマホと同じ間隔・同じ項目
+    socket.emit('voice', { volume: Math.random() * 0.6, pitch: 0.4, clarity: 0.9, brightness: 0.3, wave: Array.from({ length: 32 }, () => Math.round(Math.random() * 100) / 100) });
+    sent.voice++;
+  });
   // 振る: ときどき 1 秒ほど
   let shakeUntil = 0;
   every(105, () => {

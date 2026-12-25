@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { createBall } from './ball.js';
 import { createFluidField, createWake } from './fluid-field.js';
 import { createFloor, FLOOR_Y } from './floor.js';
+import { createVoiceBurst } from './voice-burst.js';
 
 // 共有画面とスマホの両方で使う描画と音。
 // receive(event, data) に入力を渡す。data.sourceId で端末を区別する(スマホ自身は 'local')。
@@ -16,7 +17,8 @@ export function createExperience() {
 
   // ---------- Scene ----------
   const WORLD_H = 10; // ワールドの高さ(横幅は画面比率で決まる)
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  // 光のにじみがあるときは、別の画像に描いてから画面へ写すので、画面側のアンチエイリアスは働かない(重くなるだけなので切る)
+  const renderer = new THREE.WebGLRenderer({ antialias: new URLSearchParams(location.search).get('bloom') === '0' });
   // 描画解像度は常に 2 倍(スーパーサンプリング)。1 ピクセル以下の細かい粒を、縮小でなめらかに混ぜて「すりつぶした」細かさにする。重い機材は ?pr=1.5 や ?pr=1 で下げる
   const PR = Number(new URLSearchParams(location.search).get('pr')) || 2;
   renderer.setPixelRatio(PR);
@@ -26,6 +28,7 @@ export function createExperience() {
   scene.background = new THREE.Color(BG);
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
   let worldW = WORLD_H;
+  let voiceBurst = null; // 声のほとばしり(あとで作る)
   let floorRef = null; // 床(あとで作る)。画面の大きさが変わったら板の幅も合わせる
   // 光のにじみ(ブルーム)。控えめに: しきい値を高くして、いちばん明るい芯だけが光り、点の粒立ちは残す。?bloom=0 で切れる
   const BLOOM_ON = new URLSearchParams(location.search).get('bloom') !== '0';
@@ -82,6 +85,7 @@ export function createExperience() {
     camera.bottom = -WORLD_H / 2;
     camera.updateProjectionMatrix();
     if (floorRef) floorRef.resize(worldW);
+    if (voiceBurst) voiceBurst.resize(worldW);
   }
   addEventListener('resize', resize);
   resize();
@@ -1574,6 +1578,11 @@ export function createExperience() {
   const floor = createFloor({ worldW });
   scene.add(floor.mesh);
   floorRef = floor;
+  // 声: 声が生み出す、粒のほとばしり。?voice=0 で消せる
+  if (new URLSearchParams(location.search).get('voice') !== '0') {
+    voiceBurst = createVoiceBurst({ worldW });
+    scene.add(voiceBurst.group);
+  }
 
   // ある端末の線・塵の跡・欠片だけを消す。残りは詰め直す
   function clearDrawing(sourceId) {
@@ -1733,8 +1742,13 @@ export function createExperience() {
   // ---------- 入力 ----------
   function receive(event, d = {}) {
     const sourceId = d.sourceId || 'local';
-    if (event === 'voice' || event === 'shake') return; // 声と振りは、いまは画面に出さない(9a34c06 に戻すと復活する)
+    if (event === 'shake') return; // 振りは、いまは画面に出さない(9a34c06 に戻すと復活する)
+    if (event === 'voice') {
+      voiceBurst?.hear(sourceId, d);
+      return;
+    }
     if (event === 'source-left') {
+      voiceBurst?.leave(sourceId);
       const s = active.get(sourceId);
       if (s) endStroke(s);
       active.delete(sourceId);
@@ -1769,8 +1783,13 @@ export function createExperience() {
   });
 
   // ---------- Loop ----------
+  // 1 秒 60 回までにそろえる。120 回の画面では、重いときに間隔がばらついてカクついて見え、熱もたまるため。?fps=120 で変えられる
+  const FRAME_MS = 1000 / (Number(new URLSearchParams(location.search).get('fps')) || 60);
+  let lastFrame = -Infinity;
   const clock = new THREE.Clock();
-  renderer.setAnimationLoop(() => {
+  renderer.setAnimationLoop((frameAt) => {
+    if (frameAt - lastFrame < FRAME_MS - 5) return; // 余裕をとる(75 回の画面で半分に落ちないように)
+    lastFrame = frameAt;
     const dt = clock.getDelta(),
       t = clock.elapsedTime,
       now = performance.now();
@@ -1843,6 +1862,7 @@ export function createExperience() {
     updateParticles(sdt, t);
     updatePlumes(now);
     floor.update(sdt, t);
+    voiceBurst?.update(sdt, t, { pixelsPerUnit: (innerHeight * PR * camera.zoom) / WORLD_H });
     updateSound(pushed);
     drawActivity *= Math.pow(0.3, dt);
     // 画面の脈動: 誰か一人を追うのではなく、みんなの勢いの合計で画面全体が呼吸する。
