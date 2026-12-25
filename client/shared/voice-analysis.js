@@ -15,7 +15,8 @@ const CHECK_EVERY = 15; // 静かな間、声が始まったか調べる間隔 (
 const OPEN_DB = -36; // これより小さい音では始まらない。大きくする(-30 など)ほど、反応しにくい
 const ABOVE_NOISE = 12; // まわりの騒音より、これだけ大きければ始まる (dB)
 const VOICED = 0.6; // 音程のはっきりさ。これより低い音(叩く音・風・ささやき)では始まらない
-const CONFIRM = 35; // 始まりの条件が、これだけ続いたら声とみなす (ms)
+const CONFIRM = 15; // 始まりの条件が、これだけ続いたら声とみなす (ms)。約 1 フレーム
+const LISTEN = [1440, 1720]; // 音の高さを調べる長さ(サンプル数)[始まる前, 話している間]。いちばん新しい所だけを使う。短いほど早く分かる
 const CLOSE_DROP = 8; // 話している間は、始まりよりこれだけ小さい音まで通す (dB)
 const UNVOICED = 350; // 音程のない音は、これより長く続いたら声ではないとみなす (ms)
 const HANG = 100; // 小さくなってから、閉じるまで (ms)
@@ -36,7 +37,8 @@ const newestRms = (samples, n = 512) => {
 //   samples と spectrumDb は、必要なときだけ読めるよう、関数でもよい
 export function createVoiceGate() {
   let open = false, noise = NOISE_START, pitch = 0.5, last = -Infinity, since = null, voicedAt = 0, loudAt = 0;
-  const state = { open, db: -100, noise, clarity: 0 }; // 確認用
+  let loudSince = null;
+  const state = { open, db: -100, noise, clarity: 0, took: null }; // 確認用(took = 音が大きくなってから、声と判定するまでの ms)
   const read = source => (typeof source === 'function' ? source() : source);
   function step(now, samplesOf, spectrumOf, sampleRate) {
     if (now - last < (open ? SEND_EVERY : CHECK_EVERY)) return null;
@@ -48,16 +50,19 @@ export function createVoiceGate() {
     noise += db < noise ? (db - noise) * (1 - Math.exp(-dt / NOISE_DOWN)) : Math.min(db - noise, (open ? NOISE_UP_TALKING : NOISE_UP) * dt);
     noise = Math.min(NOISE_MAX, Math.max(NOISE_MIN, noise));
     Object.assign(state, { open, db, noise });
-    if (!open && db < threshold) { since = null; state.clarity = 0; return null; } // 静かな間は、音の高さを調べる重い計算をしない
+    if (!open && db < threshold) { since = loudSince = null; state.clarity = 0; return null; } // 静かな間は、音の高さを調べる重い計算をしない
 
-    const voice = analyzeVoice(samples, read(spectrumOf), sampleRate, pitch);
+    const voice = analyzeVoice(samples.subarray(-LISTEN[open ? 1 : 0]), read(spectrumOf), sampleRate, pitch);
     const voiced = voice.clarity >= VOICED;
     state.clarity = voice.clarity;
     if (!open) {
+      loudSince ??= now;
       if (!voiced) { since = null; return null; }
       since ??= now;
       if (now - since < CONFIRM) return null;
       open = true;
+      state.took = Math.round(now - loudSince);
+      loudSince = null;
       voicedAt = loudAt = now;
       voice.volume = Math.max(voice.volume, Math.min(1, round3(newestRms(samples) * 5))); // 出だしは、長い区間ではまだ小さく測られる
     }
@@ -94,7 +99,7 @@ export function analyzeVoice(samples, spectrumDb, sampleRate, previousPitch = 0.
   const volume = clamp01(rms * 5);
 
   // 音の高さ: 自己相関(ずらして重ねたとき、いちばん似る周期を探す)
-  const size = Math.min(n, 1024);
+  const size = n < 1700 ? n >> 1 : 1024;
   const minLag = Math.floor(sampleRate / F_HIGH), maxLag = Math.min(n - size, Math.ceil(sampleRate / F_LOW));
   let clarity = 0, lag = 0;
   if (rms > 0.005 && maxLag > minLag) {

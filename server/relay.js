@@ -40,6 +40,8 @@ io.on('connection', socket => {
   console.log('接続:', socket.id);
   const last = new Map();
   let speaking = false;
+  let waiting = null; // 間引いた声のうち、いちばん新しいもの { payload, timer }
+  const forget = () => { clearTimeout(waiting?.timer); waiting = null; };
   const hue = nextHue();
   socket.emit('assigned', { hue });
 
@@ -51,23 +53,35 @@ io.on('connection', socket => {
     console.log('表示画面参加:', socket.id);
   });
 
+  function forward(eventName, payload) {
+    last.set(eventName, Date.now());
+    if (eventName === 'voice') { forget(); speaking = payload.volume > 0; }
+    stats.events++;
+    io.to('displays').emit(eventName, { ...pick[eventName](payload ?? {}), sourceId: socket.id, hue });
+  }
   for (const eventName of Object.keys(valid)) {
     socket.on(eventName, payload => {
       if (!valid[eventName](payload)) return;
       const now = Date.now();
       // 声が止まった知らせは、間が短くても必ず届ける(続けて何度も来た分は、ほかと同じように間引く)
       const stopped = eventName === 'voice' && payload.volume === 0 && speaking;
-      if (eventName === 'voice' && payload.volume === 0) speaking = false;
+      if (eventName === 'voice' && payload.volume === 0) { speaking = false; forget(); }
       const throttled = !stopped && (eventName !== 'draw' || payload.type === 'move');
-      if (throttled && now - (last.get(eventName) ?? -Infinity) < limits[eventName]) return;
-      last.set(eventName, now);
-      if (eventName === 'voice') speaking = payload.volume > 0;
-      stats.events++;
-      io.to('displays').emit(eventName, { ...pick[eventName](payload ?? {}), sourceId: socket.id, hue });
+      const rest = limits[eventName] - (now - (last.get(eventName) ?? -Infinity));
+      if (throttled && rest > 0) {
+        // 通信のゆれで、声がまとまって届くことがある。古い値で止まらないよう、最新の値だけを、間隔が空きしだい送る
+        if (eventName === 'voice' && payload.volume > 0) {
+          if (waiting) waiting.payload = payload;
+          else waiting = { payload, timer: setTimeout(() => forward('voice', waiting.payload), rest) };
+        }
+        return;
+      }
+      forward(eventName, payload);
     });
   }
 
   socket.on('disconnect', () => {
+    forget();
     participants.delete(socket.id);
     io.to('displays').emit('source-left', { sourceId: socket.id });
     console.log('切断:', socket.id);

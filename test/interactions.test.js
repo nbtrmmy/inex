@@ -209,3 +209,23 @@ test('input gives local feedback, sends connected events once, and never subscri
   assert.equal(local.length, 3);
   assert.equal(remote.length, 2);
 });
+
+test('relay delivers the newest voice when several arrive at once, and never after it has stopped', async () => {
+  let connection;
+  const handlers = {}, sent = [];
+  attachRelay({ on: (_, cb) => { connection = cb; }, to: () => ({ emit: (event, data) => { if (event === 'voice') sent.push(data.volume); } }) });
+  connection({ id: 'a', on: (event, cb) => { handlers[event] = cb; }, emit() {}, join() {} });
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  for (const volume of [0.1, 0.2, 0.9]) handlers.voice({ volume });
+  assert.deepEqual(sent, [0.1]);
+  await wait(60);
+  assert.deepEqual(sent, [0.1, 0.9]);      // the one in between is skipped, the newest is not
+  for (const volume of [0.3, 0.4, 0]) handlers.voice({ volume });
+  await wait(60);
+  assert.deepEqual(sent, [0.1, 0.9, 0.3, 0]); // nothing arrives after the stop
+  for (const volume of [0.5, 0.6]) handlers.voice({ volume });
+  const before = sent.length;
+  handlers.disconnect();
+  await wait(60);
+  assert.equal(sent.length, before);
+});

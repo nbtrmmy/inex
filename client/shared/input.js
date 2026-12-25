@@ -35,7 +35,10 @@ async function startMicrophone() {
     audioContext = new AudioContext();
     const resume = audioContext.resume();
     // autoGainControl: 小さな雑音を持ち上げ、声の大小の差をつぶしてしまうので、使わない(非対応の端末では無視される)
-    const permission = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } });
+    // echoCancellation / noiseSuppression: 端末の中で音をためて処理するので、その分遅れ、声の出だしも削られる。スマホからは音を出さず、まわりの騒音は voice-analysis.js で見分けるので、使わない
+    // 比べるとき: /input?mic=1&clean=1 で、端末の処理を入れる
+    const clean = new URLSearchParams(location.search).get('clean') === '1';
+    const permission = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: clean, noiseSuppression: clean, autoGainControl: false } });
     const results = await Promise.allSettled([permission, resume]);
     if (results[0].status === 'fulfilled') stream = results[0].value;
     if (results.some(result => result.status === 'rejected')) throw new Error('microphone');
@@ -73,13 +76,14 @@ function showMeter(stream) {
   const box = document.createElement('pre');
   box.style.cssText = 'position:fixed;left:12px;top:50%;margin:0;color:#fff;font:14px/1.6 monospace;pointer-events:none;z-index:10';
   document.body.appendChild(box);
-  const agc = stream.getAudioTracks()[0].getSettings?.().autoGainControl;
-  let last = -Infinity, peak = -100;
-  return ({ open, db, noise, clarity }, now) => {
+  const set = stream.getAudioTracks()[0].getSettings?.() ?? {}, say = v => (v === undefined ? '不明' : v ? 'オン' : 'オフ');
+  let last = -Infinity, peak = -100, was = false;
+  return ({ open, db, noise, clarity, took }, now) => {
     peak = Math.max(peak, db);
-    if (now - last < 200) return; // 読めるように、ゆっくり書き換える
+    if (now - last < 200 && open === was) return; // 数字は読めるようにゆっくり、声の始まりと終わりはすぐ書き換える
+    was = open;
     last = now;
-    box.textContent = `${open ? '● 声' : '○ 静か'}\n音量   ${peak.toFixed(0)} dB\n騒音   ${noise.toFixed(0)} dB\n声らしさ ${clarity.toFixed(2)}\n自動音量 ${agc === undefined ? '不明' : agc ? 'オン' : 'オフ'}`;
+    box.textContent = `${open ? '● 声' : '○ 静か'}\n音量   ${peak.toFixed(0)} dB\n騒音   ${noise.toFixed(0)} dB\n声らしさ ${clarity.toFixed(2)}\n判定まで ${took ?? '-'} ms\n自動音量 ${say(set.autoGainControl)} / エコー除去 ${say(set.echoCancellation)} / 雑音除去 ${say(set.noiseSuppression)}`;
     peak = -100;
   };
 }
