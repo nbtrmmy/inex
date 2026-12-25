@@ -5,6 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { createBall } from './ball.js';
 import { createFluidField, createWake } from './fluid-field.js';
+import { createShakeField } from './shake-field.js';
 import { createFloor, FLOOR_Y } from './floor.js';
 import { createVoiceBurst } from './voice-burst.js';
 
@@ -29,6 +30,7 @@ export function createExperience() {
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
   let worldW = WORLD_H;
   let voiceBurst = null; // 声のほとばしり(あとで作る)
+  let shakeField = null; // 振りの大地(あとで作る)
   let floorRef = null; // 床(あとで作る)。画面の大きさが変わったら板の幅も合わせる
   // 光のにじみ(ブルーム)。控えめに: しきい値を高くして、いちばん明るい芯だけが光り、点の粒立ちは残す。?bloom=0 で切れる
   const BLOOM_ON = new URLSearchParams(location.search).get('bloom') !== '0';
@@ -86,6 +88,7 @@ export function createExperience() {
     camera.updateProjectionMatrix();
     if (floorRef) floorRef.resize(worldW);
     if (voiceBurst) voiceBurst.resize(worldW);
+    if (shakeField) shakeField.resize(worldW);
   }
   addEventListener('resize', resize);
   resize();
@@ -1569,7 +1572,7 @@ export function createExperience() {
     ps = new THREE.Vector3();
 
   // --- 背景の流体(全員で共有する。GPU で 15 万粒。彗星が近くを通ると巻き込まれ、光る) ---
-  const field = createFluidField({ renderer, PR, dotTex, LIME, worldW });
+  const field = createFluidField({ renderer, PR, dotTex, LIME, worldW, idle: new URLSearchParams(location.search).get('shake') === '0' ? 1 : 0 });
   scene.add(field.points);
   // 航跡: 彗星の頭と歌う口から流れ出す、その人の色の流体(いま動いている部分)
   const wake = createWake({ renderer, PR, dotTex });
@@ -1582,6 +1585,11 @@ export function createExperience() {
   if (new URLSearchParams(location.search).get('voice') !== '0') {
     voiceBurst = createVoiceBurst({ worldW });
     scene.add(voiceBurst.group);
+  }
+  // 振り: 画面いっぱいの粒の大地が、振ると隆起する。?shake=0 で消せる
+  if (new URLSearchParams(location.search).get('shake') !== '0') {
+    shakeField = createShakeField({ worldW });
+    scene.add(shakeField.group);
   }
 
   // ある端末の線・塵の跡・欠片だけを消す。残りは詰め直す
@@ -1742,13 +1750,23 @@ export function createExperience() {
   // ---------- 入力 ----------
   function receive(event, d = {}) {
     const sourceId = d.sourceId || 'local';
-    if (event === 'shake') return; // 振りは、いまは画面に出さない(9a34c06 に戻すと復活する)
+    if (event === 'shake') {
+      // 描いている人は自分の玉から、描いていない人は画面の空いている所が盛り上がる
+      shakeField?.hear(
+        sourceId,
+        d,
+        active.get(sourceId)?.pos ?? null,
+        [...active.values()].map((s) => s.pos)
+      );
+      return;
+    }
     if (event === 'voice') {
       voiceBurst?.hear(sourceId, d);
       return;
     }
     if (event === 'source-left') {
       voiceBurst?.leave(sourceId);
+      shakeField?.leave(sourceId);
       const s = active.get(sourceId);
       if (s) endStroke(s);
       active.delete(sourceId);
@@ -1780,6 +1798,7 @@ export function createExperience() {
   const stats = () => ({
     draw: drawActivity,
     strokes: strokeTotal,
+    shakes: shakeField?.count() ?? 0,
   });
 
   // ---------- Loop ----------
@@ -1863,6 +1882,7 @@ export function createExperience() {
     updatePlumes(now);
     floor.update(sdt, t);
     voiceBurst?.update(sdt, t, { pixelsPerUnit: (innerHeight * PR * camera.zoom) / WORLD_H });
+    shakeField?.update(sdt, { pixelsPerUnit: (innerHeight * PR * camera.zoom) / WORLD_H, heads: fieldHeads });
     updateSound(pushed);
     drawActivity *= Math.pow(0.3, dt);
     // 画面の脈動: 誰か一人を追うのではなく、みんなの勢いの合計で画面全体が呼吸する。

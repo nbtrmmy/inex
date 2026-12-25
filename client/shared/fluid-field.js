@@ -174,7 +174,7 @@ const POSITION = /* glsl */ `
 const RENDER_VERT = /* glsl */ `
   attribute vec2 reference;
   uniform sampler2D tPos, tVel;
-  uniform float uPx, uTime;
+  uniform float uPx, uTime, uIdle;
   varying float vLight, vEnergy;
   float hashr(vec2 p){
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -193,7 +193,7 @@ const RENDER_VERT = /* glsl */ `
     float fade = clamp(min(p.w, total - p.w), 0.0, 1.0);
     float tw = 0.75 + 0.25 * sin(uTime * (1.0 + hashr(reference) * 2.0) + hashr(reference * 3.1) * 40.0);
     float speed = length(v.xy);
-    vLight = (mix(0.25, 1.0, near) * ${BASE_LIGHT.toFixed(3)} * tw + speed * ${FLOW_LIGHT.toFixed(3)}) * fade;
+    vLight = (mix(0.25, 1.0, near) * ${BASE_LIGHT.toFixed(3)} * tw * max(uIdle, min(1.0, v.w)) + speed * ${FLOW_LIGHT.toFixed(3)}) * fade;
     vEnergy = v.w * fade;
     vec4 mv = modelViewMatrix * vec4(p.xy, 0.0, 1.0);
     gl_Position = projectionMatrix * mv;
@@ -206,6 +206,7 @@ const RENDER_VERT = /* glsl */ `
     float above = smoothstep(${FLOOR_Y.toFixed(2)} - 0.01, ${FLOOR_Y.toFixed(2)} + 0.03, p.y);
     vLight *= above;
     vEnergy *= above;
+    if (vLight + vEnergy < 0.004) gl_Position = vec4(0.0, 0.0, 2.0, 1.0); // 見えない粒は描かない
   }
 `;
 const RENDER_FRAG = /* glsl */ `
@@ -220,7 +221,7 @@ const RENDER_FRAG = /* glsl */ `
   }
 `;
 
-export function createFluidField({ renderer, PR = 1, dotTex, LIME, worldW = WORLD_H }) {
+export function createFluidField({ renderer, PR = 1, dotTex, LIME, worldW = WORLD_H, idle = 1 }) {
   const none = { points: new THREE.Object3D(), update() {}, reset() {} };
   let gpu, posVar, velVar, posInit, velInit;
   try {
@@ -270,6 +271,7 @@ export function createFluidField({ renderer, PR = 1, dotTex, LIME, worldW = WORL
       uLime: { value: new THREE.Vector3(LIME.r, LIME.g, LIME.b) },
       uPx: { value: POINT_PX * PR },
       uTime: { value: 0 },
+      uIdle: { value: idle }, // 0 = 球が触れて光った粒だけを見せる(振りの大地があるとき。画面を埋める粒が二重にならないように)
     },
     vertexShader: RENDER_VERT,
     fragmentShader: RENDER_FRAG,

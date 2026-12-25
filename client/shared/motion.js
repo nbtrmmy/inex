@@ -1,0 +1,98 @@
+// スマホの揺れ(devicemotion)から、手の速度を求める。右・上・手前(持っている人のほう)が +、いちばん強い振りの長さが 1。
+// あわせて、スマホの角度も求める(-1〜1)。roll: 右が下 = +, pitch: 振り始めの持ち方より奥へ倒す = +, twist: 右へひねる = +。
+// 加速度は、振りの終わりで逆を向く(止めるときの力)ので、そのままでは向きにならない。短い間だけ足し合わせて、速度にする。
+const FULL = 2.6; // いちばん強い振りとみなす手の速さ(m/s)。実機で要調整
+const QUIET = 0.45; // これより遅い動きは、振っていないとみなす(歩く・持ち直す)
+const FORGET = 1; // 足し合わせた速度を忘れる時間(秒)。長いと、ずれがたまる。短いと、止めたあとに逆向きの膜が出る
+const REST = 1.5; // 加速度がこれより小さい状態が(m/s²)
+const REST_TIME = 0.05; // この秒数続いたら、手は止まったとみなし、
+const SETTLE = 0.04; // この速さで 0 に戻す(止めたあとに、逆向きの膜が出ないように)
+export const GLOW = 2.5; // 手を止めてから、角度を伝え続ける秒数(shake-glow.js の HOLD と合わせる)
+const ROLL = 0.75; // これだけ傾けたら、いっぱい(ラジアン。約 43 度)
+const PITCH = 0.7;
+const TWIST = 1.1; // これだけひねったら、いっぱい
+const UNTWIST = 1.4; // ひねりがほどける時間(秒)
+const SIGN_TIME = 0.2; // 使い始めのこの秒数で、符号の決まりを見分ける
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a) => {
+  const n = Math.hypot(...a);
+  return n > 1e-6 ? a.map((v) => v / n) : null;
+};
+const limit = (n) => Math.min(1, Math.max(-1, n));
+// 回転の速さは、端末によって軸の並びと符号が違うことがある。重力の動きといちばん合う読み方を使う
+const READINGS = [1, -1].flatMap((s) => [(r) => [r.beta * s, r.gamma * s, r.alpha * s], (r) => [r.alpha * s, r.beta * s, r.gamma * s]]);
+const read = (a) => (a && [a.x, a.y, a.z].every(Number.isFinite) ? [a.x, a.y, a.z] : null);
+
+export function createSwing() {
+  const v = [0, 0, 0];
+  let gravity = null, // 重力だけの向き(持ち上げている向き = 上)
+    age = 0,
+    facing = 0,
+    sign = 0, // 端末の符号。iPhone は規格と逆
+    rest = 0,
+    still = Infinity, // 最後に振ってからの秒数
+    neutral = null, // 振り始めの、前後の傾き
+    turned = 0, // ひねった角度
+    upBefore = null;
+  const miss = READINGS.map(() => 0); // 読み方ごとの、重力の動きとのずれ
+
+  // free = 重力を除いた加速度(ない端末もある), all = 重力込み, dt = 前からの秒数, rate = 回転の速さ(度/秒。ない端末もある)
+  function step(free, all, dt, rate = null) {
+    free = read(free);
+    all = read(all);
+    if (!all || !(dt > 0)) return null;
+    dt = Math.min(dt, 0.05);
+    // 重力 = 重力込み - 重力なし。重力なしが分からない端末では、ゆっくりした成分を重力とみなす
+    const g = free ? all.map((n, i) => n - free[i]) : gravity ? gravity.map((n, i) => n + (all[i] - n) * (1 - Math.exp(-dt / 0.4))) : all;
+    gravity = g;
+    const a = free ?? all.map((n, i) => n - g[i]);
+
+    // 使い始めは画面を見ているので、画面の表か上の端が、上を向いているはず。逆なら、符号が逆の端末(iPhone)
+    age += dt;
+    if (!sign) {
+      facing += g[1] + g[2];
+      if (age < SIGN_TIME) return null;
+      sign = facing < 0 ? -1 : 1;
+    }
+    const up = unit(g.map((n) => n * sign));
+    if (!up) return null;
+    // 右: 持ち方が傾いても、横向きでも、持っている人から見た右
+    const side = cross(up, [0, 0, 1]),
+      flat = up[2] * up[2];
+    const right = unit([1 - up[0] * up[0], -up[0] * up[1], -up[0] * up[2]].map((n, i) => n * flat + side[i]));
+    if (!right) return null;
+    const near = cross(right, up);
+
+    rest = Math.hypot(...a) < REST ? rest + dt : 0;
+    const keep = Math.exp(-dt / (rest > REST_TIME ? SETTLE : FORGET));
+    [right, up, near].forEach((axis, i) => { v[i] = (v[i] + dot(a, axis) * sign * dt) * keep; });
+
+    const speed = Math.hypot(...v),
+      strength = Math.min(1, Math.max(0, (speed - QUIET) / (FULL - QUIET)));
+    const k = speed > 0 ? strength / speed : 0;
+
+    const lean = Math.asin(limit(up[2])); // 立てて持つ = 0, 画面を上にして寝かせる = 90 度
+    still = strength > 0 ? 0 : still + dt;
+    const awake = still < GLOW;
+    neutral ??= lean;
+    if (!awake) neutral += (lean - neutral) * (1 - Math.exp(-dt / 0.3)); // 振っていない間に、その人の持ち方を覚える
+    if (rate && [rate.alpha, rate.beta, rate.gamma].every(Number.isFinite)) {
+      const ways = READINGS.map((way) => way(rate).map((n) => (n * Math.PI) / 180));
+      if (upBefore) {
+        const change = up.map((n, i) => (n - upBefore[i]) / dt);
+        ways.forEach((w, i) => { miss[i] = miss[i] * Math.exp(-dt / 5) + Math.hypot(...cross(w, up).map((n, j) => n + change[j])) * dt; });
+      }
+      const w = ways[miss.indexOf(Math.min(...miss))];
+      // 右ひねり = 奥へ向かう軸と、下へ向かう軸のまわりの、右回り
+      turned = Math.max(-TWIST, Math.min(TWIST, (turned - (dot(w, near) + dot(w, up)) * dt))) * Math.exp(-dt / UNTWIST);
+    }
+    upBefore = up;
+    return {
+      strength, x: v[0] * k, y: v[1] * k, z: v[2] * k,
+      roll: limit(-Math.asin(limit(up[0])) / ROLL), pitch: limit((lean - neutral) / PITCH), twist: limit(turned / TWIST), awake
+    };
+  }
+  return { step, sign: () => sign };
+}
