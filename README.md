@@ -7,14 +7,14 @@ An interactive experience for self-expression through drawing, speaking, and sha
 
 ```bash
 npm install
-npm run dev
+npm start
 ```
 
 1. Mac で `http://localhost:3000/display` を開く。
 2. スマホで印刷した QR(固定 URL)を読み取り、「はじめる」をタップするだけで参加できます。
-   スクリーンには QR を出しません。URL が変わる予備トンネルを使うときなど、緊急時は `SHOW_QR=1 npm run dev` でスクリーンにも表示できます。
+   スクリーンには QR を出しません。URL が変わる予備トンネルを使うときなど、緊急時は `SHOW_QR=1 npm start` でスクリーンにも表示できます。
 
-`npm run dev` はトンネルで正規の HTTPS URL を作ります。スマホは Mac と同じ Wi-Fi でなくてもよく(モバイル回線でも可)、証明書の警告も出ません。
+`npm start` は、画面(`client/`)を `dist/` にまとめてからサーバーを立て、トンネルで正規の HTTPS URL を作ります。スマホは Mac と同じ Wi-Fi でなくてもよく(モバイル回線でも可)、証明書の警告も出ません。
 
 - **Tailscale が起動していれば Tailscale Funnel** を使い、URL は `https://<Mac名>.<tailnet名>.ts.net/input` で**固定**です。
   初回だけ、Tailscale アプリでログインし、Funnel を許可してください(初回起動時にターミナルへ許可用リンクが出ます)。
@@ -35,14 +35,34 @@ IPv6 のみのネットワークでは `HOST=:: npm run lan`。
 「描きなおす」は自分の線だけを共有画面から消します。音量は端末ごとに合算し、上限を設けています。
 
 入力はリアルタイム配信で、ページ再読み込みや切断中の履歴の再送はしません。
-切断中も手元の描画は使えますが、その間の入力は共有画面に送信されません。
+切断中も手元の反応は出ますが、その間の入力は共有画面に送信されません。つながり直すと、同じ人・同じ色のまま続きから使えます。
+
+## 作りを変えるとき
+
+`npm run dev` は `npm start` と同じですが、`client/` を保存するたびに画面を作り直します(ブラウザは再読み込みします)。
+Node.js 22.18 以上が必要です(TypeScript をそのまま動かします)。
+
+| 場所 | 中身 |
+|---|---|
+| `client/input/` | スマホの画面。指・声・振りを読み取り、1 秒に約 30 回、1 通にまとめて送る(`outbox.ts`) |
+| `client/display/` | スクリーン。`experience.ts` が全体をつなぐ。描く = `strokes.ts` `head.ts` / 粒 = `smoke.ts` `dust.ts`(GPU で動く。`grain-pool.ts`) / 声 = `voice-burst.ts` / 振る = `shake-field.ts` `shake-spray.ts` / 背景 = `fluid-field.ts` / 水面 = `floor.ts` / カメラと描画 = `stage.ts` / 音 = `sound.ts` |
+| `shared/protocol.ts` | スマホ・サーバー・スクリーンの間でやり取りする形と、その検査 |
+| `server/` | 配信(`index.ts`)、入力の中継(`relay.ts`)、公開リンク(`tunnel.ts`) |
+
+スクリーンの設定は `/display?名前=値` で変えられます(一覧は `client/display/options.ts`)。重い機材では `?pr=1.5` や `?reflect=0`。
+スマホがなくても、スクリーンの上でマウスを動かしながらスペースキーを押すと「振る」、`/display?keys=1` なら「声」を試せます。
 
 ## 確認
 
+| コマンド | 確かめること |
+|---|---|
+| `npm run check` | 型 |
+| `npm test` | 線の分離、自分の線だけの消去、入力の検査と配信、つなぎ直し、声と振りの読み取り |
+| `node tools/phone.ts` | 本物のスマホ画面からスクリーンまで(Chrome を使う。サーバーは自分で立てる) |
+| `node tools/shots.ts` | 決まった動きの見た目を撮る(サーバーを先に立てる) |
+| `node tools/frame-time.ts` | 1 コマの重さ(サーバーを先に立てる) |
+| `npm run load-test` | 擬似スマホによる負荷テスト(手順は [docs/event-runbook.md](docs/event-runbook.md)) |
+| `npm run voice-demo` | 擬似スマホが歌う |
+
 同時参加はスマホ 150 台まで(`MAX_CLIENTS` で変更可。超えた端末には「満員」と表示)。
-`npm run voice-demo` で擬似スマホが歌い、声の表現(声が画面の外から流れ込ませる、粒の波)をスマホなしで確認できます。`/display?voice=0` で声の表現を消せます。
-`npm run load-test` で擬似スマホによる負荷テストができます(手順は [docs/event-runbook.md](docs/event-runbook.md))。
-
-
-`npm test` で複数端末の線の分離、自分の描画のみの消去、音量の合算、入力の配信処理を確認します。
 実機では2台以上のスマホから同時に描き、共有画面で各自の筆先が別々の色で光ることを確認してください。

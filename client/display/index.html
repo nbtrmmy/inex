@@ -27,17 +27,12 @@
     #dim { position: fixed; inset: 0; background: rgba(0, 0, 0, .78); pointer-events: none; z-index: 10; transition: opacity 1.2s ease; }
     #dim.off { opacity: 0; }
   </style>
-  <script type="importmap">
-    { "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
-  </script>
 </head>
 <body>
   <div id="vignette"></div>
   <div id="dim"></div>
   <div id="join"><div class="qr" id="joinQr"></div></div>
 
-  <script src="/socket.io/socket.io.js"></script>
-  <script src="/vendor/tone/Tone.js"></script>
-  <script type="module" src="/shared/display.js"></script>
+  <script type="module" src="./main.ts"></script>
 </body>
 </html>
