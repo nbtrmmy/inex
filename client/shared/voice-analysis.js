@@ -12,15 +12,18 @@ export const WAVE_N = 32;
 //  - 止まる: 小さくなってから、少し待って閉じる
 const SEND_EVERY = 32; // 話している間、声を送る間隔 (ms)
 const CHECK_EVERY = 15; // 静かな間、声が始まったか調べる間隔 (ms)
-const OPEN_DB = -36; // これより小さい音では始まらない。大きくする(-30 など)ほど、反応しにくい
-const ABOVE_NOISE = 12; // まわりの騒音より、これだけ大きければ始まる (dB)
-const VOICED = 0.6; // 音程のはっきりさ。これより低い音(叩く音・風・ささやき)では始まらない
+const OPEN_DB = -44; // これより小さい音では始まらない。大きくする(-36 など)ほど、反応しにくい。-36 では、腕を伸ばして持ったときの普通の声が落ちた
+const ABOVE_NOISE = 7; // まわりの騒音より、これだけ大きければ始まる (dB)
+const VOICED = 0.55; // 音程のはっきりさ。これより低い音(叩く音・風・ささやき)では始まらない
 const CONFIRM = 15; // 始まりの条件が、これだけ続いたら声とみなす (ms)。約 1 フレーム
+const FALLING = 5; // 直前の山から、これより下がっている音では始まらない (dB)。物を置いた音は、低く響いてもすぐ消えていく
 const LISTEN = [1440, 1720]; // 音の高さを調べる長さ(サンプル数)[始まる前, 話している間]。いちばん新しい所だけを使う。短いほど早く分かる
 const CLOSE_DROP = 8; // 話している間は、始まりよりこれだけ小さい音まで通す (dB)
+const CLOSE_ABOVE = 3; // ただし、まわりの騒音よりこれだけ大きい所まで (dB)。下げすぎると、声が止まっても閉じない
 const UNVOICED = 350; // 音程のない音は、これより長く続いたら声ではないとみなす (ms)
 const HANG = 100; // 小さくなってから、閉じるまで (ms)
 const NOISE_START = -55, NOISE_MIN = -70, NOISE_MAX = -30; // まわりの騒音の、はじめの値と、とりうる範囲 (dB)
+const LEARN = 300, LEARN_MAX = -42; // 使い始めのこの間 (ms) は、まわりの音をそのまま騒音とみなす(この大きさまで)
 const NOISE_UP = 6, NOISE_UP_TALKING = 0.5; // 騒音の値が上がる速さ (dB/秒)[静かな間, 話している間]
 const NOISE_DOWN = 0.15; // 騒音の値が下がる速さ (秒)
 
@@ -37,7 +40,7 @@ const newestRms = (samples, n = 512) => {
 //   samples と spectrumDb は、必要なときだけ読めるよう、関数でもよい
 export function createVoiceGate() {
   let open = false, noise = NOISE_START, pitch = 0.5, last = -Infinity, since = null, voicedAt = 0, loudAt = 0;
-  let loudSince = null;
+  let loudSince = null, begun = null, peak = -100;
   const state = { open, db: -100, noise, clarity: 0, took: null }; // 確認用(took = 音が大きくなってから、声と判定するまでの ms)
   const read = source => (typeof source === 'function' ? source() : source);
   function step(now, samplesOf, spectrumOf, sampleRate) {
@@ -47,6 +50,9 @@ export function createVoiceGate() {
     const samples = read(samplesOf);
     const db = toDb(newestRms(samples) * 5); // いちばん新しい短い区間の大きさ
     const threshold = Math.max(OPEN_DB, noise + ABOVE_NOISE);
+    begun ??= now;
+    if (now - begun < LEARN) noise = Math.max(noise, Math.min(db, LEARN_MAX));
+    peak = Math.max(db, peak - 60 * dt);
     noise += db < noise ? (db - noise) * (1 - Math.exp(-dt / NOISE_DOWN)) : Math.min(db - noise, (open ? NOISE_UP_TALKING : NOISE_UP) * dt);
     noise = Math.min(NOISE_MAX, Math.max(NOISE_MIN, noise));
     Object.assign(state, { open, db, noise });
@@ -57,7 +63,7 @@ export function createVoiceGate() {
     state.clarity = voice.clarity;
     if (!open) {
       loudSince ??= now;
-      if (!voiced) { since = null; return null; }
+      if (!voiced || db < peak - FALLING) { since = null; return null; }
       since ??= now;
       if (now - since < CONFIRM) return null;
       open = true;
@@ -67,7 +73,7 @@ export function createVoiceGate() {
       voice.volume = Math.max(voice.volume, Math.min(1, round3(newestRms(samples) * 5))); // 出だしは、長い区間ではまだ小さく測られる
     }
     if (voiced) voicedAt = now;
-    if (db >= threshold - CLOSE_DROP) loudAt = now;
+    if (db >= Math.max(threshold - CLOSE_DROP, noise + CLOSE_ABOVE)) loudAt = now;
     if (now - loudAt >= HANG || now - voicedAt >= UNVOICED) {
       open = state.open = false;
       since = null;
@@ -102,7 +108,7 @@ export function analyzeVoice(samples, spectrumDb, sampleRate, previousPitch = 0.
   const size = n < 1700 ? n >> 1 : 1024;
   const minLag = Math.floor(sampleRate / F_HIGH), maxLag = Math.min(n - size, Math.ceil(sampleRate / F_LOW));
   let clarity = 0, lag = 0;
-  if (rms > 0.005 && maxLag > minLag) {
+  if (rms > 0.002 && maxLag > minLag) {
     const corr = new Float32Array(maxLag + 2);
     let e0 = 0;
     for (let i = 0; i < size; i++) e0 += (samples[i] - mean) ** 2;

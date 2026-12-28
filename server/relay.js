@@ -12,8 +12,9 @@ const validWave = w => Array.isArray(w) && w.length === WAVE_N && w.every(v => t
 const optional = (data, key, check) => data[key] === undefined || check(data[key]);
 // 振りの角度(左右の傾き・前後の傾き・ひねり)。手が止まったあとも、光が残っている間は届く
 const ANGLES = ['roll', 'pitch', 'twist'];
+const SPEEDS = ['rollSpeed', 'pitchSpeed', 'twistSpeed']; // 角度の変わる速さ
 const valid = {
-  shake: data => data && valid01(data.strength) && ['x', 'y', 'z', ...ANGLES].every(key => optional(data, key, valid11)),
+  shake: data => data && valid01(data.strength) && ['x', 'y', 'z', ...ANGLES, ...SPEEDS].every(key => optional(data, key, valid11)),
   voice: data => data && valid01(data.volume) && ['pitch', 'clarity', 'brightness'].every(key => optional(data, key, valid01)) && optional(data, 'wave', validWave),
   draw: data => data && ['start', 'move', 'end'].includes(data.type) && valid01(data.x) && valid01(data.y),
   'draw-clear': data => data == null || (typeof data === 'object' && Object.keys(data).length === 0)
@@ -24,7 +25,7 @@ const pick = {
     const { strength, x, y, z } = data;
     if (x === undefined || y === undefined) return { strength };
     const out = { strength, x, y, z: z ?? 0 }; // 手の速度(右・上・手前が +)
-    for (const key of ANGLES) if (data[key] !== undefined) out[key] = data[key];
+    for (const key of [...ANGLES, ...SPEEDS]) if (data[key] !== undefined) out[key] = data[key];
     return out;
   },
   voice: ({ volume, pitch, clarity, brightness, wave }) =>

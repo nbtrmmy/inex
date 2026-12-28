@@ -81,6 +81,23 @@ for (const iphone of [false, true]) for (const alongAxes of [true, false]) {
     assert.ok(r.pitch < -0.5, JSON.stringify(r));
   });
 }
+test('turning speed: fast turns are read by direction and speed, slow tilting gives none', () => {
+  // 振らずに回すだけ。rate は度/秒、直立(右 = x, 上 = y, 手前 = z)
+  const spin = (rate, secs = 0.2) => {
+    const swing = createSwing(), still = { x: 0, y: 0, z: 0 }, g = { x: 0, y: 9.81, z: 0 }, out = [];
+    for (let i = 0; i < 30; i++) swing.step(still, g, 1 / 60, { alpha: 0, beta: 0, gamma: 0 });
+    for (let i = 1; i <= secs * 60; i++) {
+      const a = (-rate.beta * Math.PI / 180) * i / 60; // 前後に回した分だけ、重力の向きも変わる
+      out.push(swing.step(still, { x: 0, y: 9.81 * Math.cos(a), z: 9.81 * Math.sin(a) }, 1 / 60, rate));
+    }
+    return out.at(-1);
+  };
+  const slow = spin({ alpha: 0, beta: 0, gamma: -50 }), mid = spin({ alpha: 0, beta: 0, gamma: -250 }), fast = spin({ alpha: 0, beta: 0, gamma: -600 });
+  assert.ok(!slow.awake && slow.twistSpeed === 0);
+  assert.ok(mid.awake && mid.twistSpeed > 0.2 && fast.twistSpeed > mid.twistSpeed + 0.3 && fast.twistSpeed <= 1, `${mid.twistSpeed} ${fast.twistSpeed}`);
+  const away = spin({ alpha: 0, beta: -600, gamma: 0 }, 0.12);
+  assert.ok(away.pitchSpeed > 0.9 && Math.abs(away.twistSpeed) < 0.05, JSON.stringify(away));
+});
 test('a phone without a gyroscope still gives the tilt, and an unshaken phone stays asleep', () => {
   const swing = createSwing();
   let r;

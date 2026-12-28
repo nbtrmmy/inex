@@ -1,16 +1,22 @@
 import * as THREE from 'three';
 import { FLOOR_Y } from './floor.js';
+import { createSpray, makeJets } from './shake-spray.js';
+import { toneColors, toneOf } from './tones.js';
 
 // 振りの表現: 画面いっぱいに敷きつめた粒の大地。振ると、そこが一気に隆起して山になり、ひと振りごとに波が大地を走る。
-// スマホの角度で、盛り上がる場所が動く(右へ傾ければ右、奥へ倒せば奥)。地形そのものは動かず、傾けた先に隠れていた山が現れる。
+// スマホの角度で、盛り上がる場所が動く(右へ傾ければ右、奥へ倒せば奥)。
+// 山は手についていくが、一度出た波は、生まれた所を中心に広がるだけで、手にも山にもついていかない。波は勢いよく飛び出し、減速して、画面の端の外まで抜けていく。
+// 先端からは粒が飛び散る(shake-spray.js)。ひと振りごとに、まだ見ていない新しい地形が盛り上がり、前の山はその場で沈む(形がぬるっと変わることはない)。
 // hear(sourceId, { x, y, z, roll, pitch, twist }, 場所) に、手の速度(右・上・手前が +、いちばん強い振りの長さが 1)と、
 // スマホの角度(-1〜1。roll: 右が下 = +, pitch: 奥へ倒す = +, twist: 右へひねる = +)を渡す。
+// 回す速さ(rollSpeed, pitchSpeed, twistSpeed。-1〜1)は、鋭い波頭になる: 右へ素早く返せば右へ、奥へなら奥へ飛んでいき、
+// ひねれば、腕が渦を巻いて広がる。速いほど、高く、遠くまで。ゆっくり傾けるだけなら、波頭は出ない(山が動くだけ)。
 // 全員ぶんの盛り上がりと波を、粗い地図(MAP)にまとめてから、粒がそれを読む。人数が増えても、粒の数は変わらない。
 
 // ---------- 調整 ----------
 const PEOPLE = 64; // 同時に出せる人数
-const COLS = 680,
-  ROWS = 460; // 粒の数(横 × 奥行き)
+const COLS = 900,
+  ROWS = 600; // 粒の数(横 × 奥行き)
 const START = 0.06; // この強さから隆起する(手のぶれでは動かさない)
 const GROW = 0.045; // 盛り上がる速さ(秒)
 const CALM = 0.2; // 弱まったとき、低くなる速さ(秒)
@@ -19,20 +25,48 @@ const FADE = 0.4; // そのあと沈んでいく速さ(秒)
 const REMAIN = 0.28; // 手を止めているときの、山の高さの割合
 const STALE = 0.2; // これだけ知らせが来なければ、手が止まったとみなす
 const PUNCH = 1.5; // 振りの強さの効き方(大きいほど、弱い振りと強い振りの差が開く)
+const RENEW = 0.45; // 新しい山に替わる間隔の下限(秒)。短いほど次々に替わる。短すぎるとちらつく
+const SINK = 0.11; // 前の山が沈む速さ(秒)
+const SCATTER = [0.5, 0.3]; // 新しい山が、前の場所からずれる幅(山の半径に対する割合)[振った向き, でたらめ]
 const HEIGHT = 4.6; // 山の高さ(画面の高さが 10)
 const SIZE = [1.7, 3.5]; // 山の広がり(半径)[弱い, 強い]
 const STRETCH = 0.35; // 振った向きへ、山が長くなる割合
 const MOVE = [0.31, 2.7]; // 傾けたとき、山が動く幅 [横: 画面の幅に対する割合, 縦]
-const FOLLOW = 0.07; // 傾きについていく速さ(秒)
+const FOLLOW = 0.07; // 傾きについていく速さ(秒)。動くのは、いま振っている山だけ
 const SPIRAL = 0.75; // ひねったとき、尾根が渦を巻く強さ
-const WAVE = 0.62; // 大地を走る波の高さ
-const SPEED = 13; // 波の速さ(1 秒に進む長さ)
-const REACH = 4.5; // 波が届く長さ
+const WAVE = 0.95; // 大地を走る波の高さ
+const RUN = [5, 0.28, 7]; // 波の走り方 [弾けて飛び出す長さ, その減速の速さ(秒), 減速したあと、画面の端の外まで抜けていく速さ]。はじめは 長さ ÷ 秒 の速さ。秒が小さいほど、弾ける
+const CREST_RUN = [6.5, 0.3, 8]; // 波頭の走り方(同じ)
+const SNAP = [0.055, 0.035]; // 先端が通ったあと [高いままの秒数, 引いていく速さ(秒)]。小さいほど、細く鋭い。大きいと、こぶがぬるっと滑って見える
+const WIDEN = 0.4; // 広がるにつれて、波の幅が太くなる割合(1 秒あたり)
+const START_R = 2.4; // 波が走り出す所(中心からの距離)。山のふもとなので、山が盛り上がるのと同時に、もう外へ走っている。0 = 山の中心から
+const GAP = 0.65; // 振り続けている間、大きな波を出す間隔(秒)。短いほど、波が重なってごちゃつく
+const BETWEEN = 0.2; // その間の振りの波の高さ(大きな波に対する割合)。3 人以上のときは出さない
+const REACH = 4.5; // 波が低くなっていく長さ(大きいほど、端まで高いまま)
+const CROWD_FAR = [0.5, 4]; // 大勢のとき、波を画面の端まで出さない [この混みぐあいから短くする(0.5 = 5 人くらい), いちばん混んだときの長さ]
+const CREST = 3.4; // 素早く回したとき、飛んでいく波頭の高さ
+const CREST_REACH = [2.5, 6]; // 波頭が低くなっていく長さ[ゆっくり, 速い]
+const CREST_PUNCH = 1.3; // 回す速さの効き方(大きいほど、ゆっくりと速いの差が開く)
+const ARM_TURN = 13; // いちばん速くひねったとき、2 本の渦の腕が回る速さ(ラジアン/秒)
+const ROUGH = 0.24; // 波と波頭の先端の乱れ。先に走る所と遅れる所の差(進んだ距離に対する割合)。0 = きれいな円
+const TONGUE = 1.05; // 先端の高低差。大きいほど、舌のようにちぎれる(0 = どこも同じ高さ)
+const VARY = 0.45; // 乱れの強さと細かさが、波ごとに違う幅
+const TONGUES = 1.8; // 舌の細かさ(大きいほど、細かく分かれる)
+const RAGGED = 0.3; // 先端の細かいギザギザ(地面の起伏に引っかかる幅)
+const RIDGE_LIGHT = 5; // 山の尾根の光。描いた線や声の縁と並んでも、負けないように
+const WAVE_LIGHT = 2.3; // 走る波の、先端の光
+const CREST_LIGHT = 1.6; // 波頭そのものの明るさ(影の側へ飛んでも見えるように)
 const REST = 0.12; // 誰も振っていないときの、粒の明るさ
-const GAIN = 2.5; // 隆起した所の明るさ
-const HUSH = 1.5; // 描いている球のまわりで、大地が暗く沈む半径(描いた粒に場所をゆずる)
-const HUSH_BACK = 2.4; // 元に戻る速さ(秒)
-const LIME = 0.025; // 2 人以上のときの、山の上のライムの粒の割合
+const GAIN = 6; // 隆起した所の明るさ
+const HUSH = 1.5; // 描いている先端のまわりで、大地が沈む半径(描いた粒に場所をゆずる)
+const HUSH_DARK = 0.45; // そのとき暗くなる割合。大きいと、暗い円が追いかけてくるように見える
+const HUSH_ROUGH = 0.6; // その縁の乱れ(0 = きれいな円)
+const GENTLE = [0.2, 0.6]; // 波が出始める振りの強さと、いつもの高さになる強さ。弱い振りでは、山だけが動く(低い波は、暗い輪に見えるだけなので出さない)
+const HUSH_BACK = 0.8; // 元に戻る速さ(秒)
+const TONE_MIX = 0.75; // 盛り上がった所の、色の濃さ(0 = 白)。どの粒も同じだけ染める。一部の粒だけを濃く染めると、斑点に見えてしまう
+const GRAIN_SIZE = 0.0172; // 大地の粒の大きさ
+const POUR = 2.2; // 振っている間、山のふもとから出続ける粒の多さ(1 = 1 秒に、山が 1 回盛り上がる分)
+const TONE_GAIN = 1.5; // その人の色の粒の明るさ(白い粒と、同じ強さに見えるように)
 const SMALL = 0.34; // 大勢のとき、山の広がりが何倍まで小さくなるか(全員同じ)
 const CROWD = 6; // 何人くらいから小さくなるか(大きいほどゆっくり)
 
@@ -43,8 +77,12 @@ const DEEP = 24; // 大地の奥行き(模様の細かさに使う)
 const SQUASH = 0.72; // 斜めから見ているので、丸い山は縦につぶれる
 const MAP_W = 192,
   MAP_H = 96;
+const LAND_W = 1360,
+  LAND_H = 920; // 地形を描いておく絵の細かさ
+const LAND_SPAN = 2.2; // 絵が覆う横幅(画面の幅に対する割合。奥の端まで入る)
+const LANDS = 3; // 山に使う地形の数
 const STEP = 0.016; // 手の動きの記録の間隔(秒)
-const STEPS = 96;
+const STEPS = 160; // 約 2.6 秒。いちばん遅い波が、端に届くまでより長く
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clamp01 = (k) => clamp(k, 0, 1);
@@ -52,20 +90,20 @@ const mix = (a, b, k) => a + (b - a) * k;
 const ease = (dt, secs) => 1 - Math.exp(-dt / secs);
 const f = (n) => n.toFixed(4); // シェーダーへは必ず小数で渡す
 
-// 大地の場所 g = (横, 奥行き 0〜1) → 画面の場所と高さ。粒と、奥を隠す面の両方で使う
-const GROUND = /* glsl */ `
-  uniform sampler2D uMap;
-  uniform float uW, uPx, uLime;
+// 地形を 4 枚、あらかじめ絵に描いておく(R, G, B = 山に使う地形, A = いつもの平らな大地)。種を替えると、別の地形になる
+const LAND_VERT = 'varying vec2 vAt; void main() { vAt = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+const LAND_FRAG = /* glsl */ `
+  varying vec2 vAt;
+  uniform float uW;
+  uniform vec2 uSeeds[4];
   float hash(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
   float noise(vec2 p) {
     vec2 i = floor(p), q = p - i, w = q * q * q * (q * (q * 6.0 - 15.0) + 10.0);
     return mix(mix(hash(i), hash(i + vec2(1, 0)), w.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), w.x), w.y);
   }
-  float persp(float v) { return 1.0 / (1.0 + v * ${f(1 / FAR - 1)}); }
-  vec2 flatAt(vec2 g) { float c = persp(g.y); return vec2(g.x * c, ${f(FLOOR_Y)} + ${f(SPAN / (1 - FAR))} * (1.0 - c)); }
   // 動かない地形: とがった尾根が、大きいものから小さいものへ重なる
-  float land(vec2 g) {
-    vec2 p = vec2(g.x, g.y * ${f(DEEP)}) * 0.34 + 40.0;
+  float land(vec2 g, vec2 seed) {
+    vec2 p = vec2(g.x, g.y * ${f(DEEP)}) * 0.34 + 40.0 + seed;
     p += (vec2(noise(p * 0.8 + 7.0), noise(p * 0.8 + 19.0)) - 0.5) * 1.1;
     float sum = 0.0, amp = 0.62, keep = 1.0;
     for (int i = 0; i < 4; i++) {
@@ -78,13 +116,38 @@ const GROUND = /* glsl */ `
     }
     return sum;
   }
-  vec4 mapAt(vec2 at) { return texture2D(uMap, vec2(at.x / (uW * 1.1) + 0.5, (at.y - ${f(FLOOR_Y)}) / ${f(SPAN)})); }
+  void main() {
+    vec2 g = vec2((vAt.x - 0.5) * uW * ${f(LAND_SPAN)}, vAt.y);
+    gl_FragColor = vec4(land(g, uSeeds[0]), land(g, uSeeds[1]), land(g, uSeeds[2]), land(g, uSeeds[3]));
+  }
+`;
+
+// 大地の場所 g = (横, 奥行き 0〜1) → 画面の場所と高さ。粒と、奥を隠す面の両方で使う
+const GROUND = /* glsl */ `
+  uniform sampler2D uMap, uPeaks, uLand, uTint; // uPeaks = どの地形が、どれだけ盛り上がっているか
+  uniform float uW, uPx;
+  float persp(float v) { return 1.0 / (1.0 + v * ${f(1 / FAR - 1)}); }
+  vec2 flatAt(vec2 g) { float c = persp(g.y); return vec2(g.x * c, ${f(FLOOR_Y)} + ${f(SPAN / (1 - FAR))} * (1.0 - c)); }
+  vec2 cell(vec2 at) { return vec2(at.x / (uW * 1.1) + 0.5, (at.y - ${f(FLOOR_Y)}) / ${f(SPAN)}); }
+  vec4 mapAt(vec2 at) { return texture2D(uMap, cell(at)); }
+  // 波と波頭は、地面の起伏に引っかかって、細かくギザギザになる。山は、正確な場所を読む
+  vec4 feel(vec2 g, float l) {
+    vec2 at = flatAt(g);
+    vec4 m = mapAt(at), w = mapAt(at + vec2(1.0, -0.6) * (l - 0.35) * ${f(RAGGED)} * persp(g.y));
+    return vec4(m.x, w.y, m.z, w.w);
+  }
+  float crestOf(vec4 m) { return 2.6 * (1.0 - exp(-m.w / 2.6)) * (1.0 - 0.75 * m.z); } // 描いている所では、低くする
+  float ridge; // いま調べた所が、尾根にどれだけ近いか
   float heightAt(vec2 g) {
-    vec4 m = mapAt(flatAt(g));
+    vec4 lands = texture2D(uLand, vec2(g.x / (uW * ${f(LAND_SPAN)}) + 0.5, g.y));
+    vec3 k = texture2D(uPeaks, cell(flatAt(g))).rgb, q = lands.rgb;
+    k /= max(0.0001, k.x + k.y + k.z);
+    float l = lands.a;
+    vec4 m = feel(g, l);
     float up = 1.9 * (1.0 - exp(-m.x / 1.9)); // 人の山が重なっても、高くなりすぎない
-    float l = land(g);
+    ridge = smoothstep(0.5, 0.95, dot(k, q));
     float foot = smoothstep(0.0, 0.09, g.y); // 手前の端は持ち上げない(足元に穴をあけない)
-    return foot * (${f(HEIGHT)} * up * (0.16 + 1.0 * l * sqrt(l) + 0.5 * up * up * (0.35 + l)) + m.y * (0.55 + 0.6 * l) - 0.55 * m.z) + 0.1 * l;
+    return foot * (${f(HEIGHT)} * up * dot(k, 0.16 + q * sqrt(q) + 0.5 * up * up * (0.35 + q)) + m.y * (0.55 + 0.6 * l) + crestOf(m) * (0.7 + 0.8 * l) - 0.12 * m.z) + 0.1 * l;
   }
   vec2 raise(vec2 g, float h) {
     float c = persp(g.y);
@@ -103,40 +166,46 @@ const GROUND = /* glsl */ `
 const VERT = /* glsl */ `
   ${GROUND}
   attribute vec4 aSeed;
-  varying float vA, vLime;
+  varying float vA;
+  varying vec3 vTone;
   void main() {
-    vA = 0.0; vLime = 0.0;
+    vA = 0.0; vTone = vec3(0.95);
     gl_PointSize = 1.0;
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     vec2 g = vec2(position.x * uW * ${f(0.54 / FAR)}, position.y);
     float c = persp(g.y);
     if (abs(g.x * c) > uW * 0.56) return; // 画面の外の粒は、計算しない
-    float h = heightAt(g);
+    float h = heightAt(g), top = ridge;
     vec2 e = vec2(0.09, ${f(0.09 / DEEP)});
     vec2 slope = vec2(heightAt(g + vec2(e.x, 0.0)) - h, heightAt(g + vec2(0.0, e.y)) - h) / 0.09;
     vec3 n = normalize(vec3(-slope, 1.0));
+    vec4 m = feel(g, texture2D(uLand, vec2(g.x / (uW * ${f(LAND_SPAN)}) + 0.5, g.y)).a);
+    float crest = crestOf(m);
     vec2 at = raise(g, h);
-    vec4 m = mapAt(flatAt(g));
     float up = smoothstep(0.02, 0.5, m.x), run = min(1.0, abs(m.y) * 1.8);
     // 左上からの光。山の片側が光り、反対側は影になる
     float light = pow(max(0.0, dot(n, normalize(vec3(-0.62, 0.35, 0.62)))), 2.2);
-    vA = ${f(REST)} * (0.45 + 1.1 * light) * (1.0 - 0.92 * m.z) + (${f(GAIN)} * up * (0.03 + 0.72 * light + 0.3 * smoothstep(1.5, 4.5, h)) + 0.3 * run * light) * (1.0 - 0.5 * m.z);
+    float still = mix(light, max(light, 0.4), smoothstep(0.0, 0.06, m.x + abs(m.y) + crest + m.z)); // 動いている所のまわりに、暗い輪を作らない
+    vA = ${f(REST)} * (0.45 + 1.1 * still) * (1.0 - ${f(HUSH_DARK)} * m.z) + (${f(GAIN)} * up * (0.03 + 0.72 * light + 0.3 * smoothstep(1.5, 4.5, h)) + ${f(RIDGE_LIGHT)} * up * top * smoothstep(0.5, 2.6, h) * (0.35 + 0.65 * light) + ${f(WAVE_LIGHT)} * run * (0.25 + 0.75 * light) + min(1.0, crest * crest * 1.5) * (${f(CREST_LIGHT)} + 1.1 * light)) * (1.0 - 0.5 * m.z);
     vA *= (0.55 + 0.9 * aSeed.x) * mix(1.0, 0.62, g.y);
     vA *= smoothstep(${f(FLOOR_Y)}, ${f(FLOOR_Y + 0.25)}, at.y);
-    vLime = step(1.0 - ${f(LIME)}, aSeed.y) * uLime * up;
-    float size = uPx * 0.0235 * c * (0.85 + 0.3 * aSeed.z + 0.16 * h);
+    vec4 tint = texture2D(uTint, cell(flatAt(g))); // 盛り上げた人の色 × 高さ
+    vTone = mix(vTone, tint.rgb / max(tint.a, 0.001) * ${f(TONE_GAIN)}, min(1.0, ${f(TONE_MIX)} + 0.2 * top * up) * smoothstep(0.02, 0.5, tint.a));
+    float size = uPx * ${f(GRAIN_SIZE)} * c * (0.9 + 0.2 * aSeed.z + 0.04 * h + 0.3 * up);
     gl_PointSize = max(1.0, size);
     vA *= min(1.0, size * size);
     gl_Position = place(at, g.y, 0.0);
   }
 `;
 const FRAG = /* glsl */ `
-  varying float vA, vLime;
+  varying float vA;
+  varying vec3 vTone;
   void main() {
     float d = length(gl_PointCoord - 0.5) * 2.0;
     float a = vA * (1.0 - smoothstep(0.6, 1.0, d));
     if (a < 0.003) discard;
-    gl_FragColor = vec4(min(mix(vec3(0.95), vec3(0.72, 1.5, 0.02), vLime) * a, 0.92), 1.0);
+    vec3 lit = min(vTone * a, 1.6); // 1 を超えた所は、にじんで光る
+    gl_FragColor = vec4(lit, min(1.0, max(lit.r, max(lit.g, lit.b)))); // 粒が重なっても、1 粒の明るさより上へは行かない(白くつぶれない)
     #include <colorspace_fragment>
   }
 `;
@@ -150,13 +219,26 @@ const HIDE_VERT = /* glsl */ `
   }
 `;
 
-export function createShakeField({ worldW }) {
-  const map = new Float32Array(MAP_W * MAP_H * 4), // R = 盛り上がり, G = 波, B = 描いた粒にゆずる所
+export function createShakeField({ worldW, renderer }) {
+  const map = new Float32Array(MAP_W * MAP_H * 4), // R = 盛り上がり, G = 波, B = 描いた粒にゆずる所, A = 素早く回したときの波頭
     half = new Uint16Array(map.length),
     mapTex = new THREE.DataTexture(half, MAP_W, MAP_H, THREE.RGBAFormat, THREE.HalfFloatType);
   mapTex.minFilter = mapTex.magFilter = THREE.LinearFilter;
   mapTex.needsUpdate = true;
-  const uniforms = { uMap: { value: mapTex }, uW: { value: worldW }, uPx: { value: 200 }, uLime: { value: 0 } };
+  const peaks = new Float32Array(MAP_W * MAP_H * 4), // 地形ごとの盛り上がり
+    peaksHalf = new Uint16Array(peaks.length),
+    peaksTex = new THREE.DataTexture(peaksHalf, MAP_W, MAP_H, THREE.RGBAFormat, THREE.HalfFloatType);
+  peaksTex.minFilter = peaksTex.magFilter = THREE.LinearFilter;
+  peaksTex.needsUpdate = true;
+  const tint = new Float32Array(MAP_W * MAP_H * 4), // 盛り上げた人の色 × 高さ, A = 高さの合計
+    tintHalf = new Uint16Array(tint.length),
+    tintTex = new THREE.DataTexture(tintHalf, MAP_W, MAP_H, THREE.RGBAFormat, THREE.HalfFloatType);
+  tintTex.minFilter = tintTex.magFilter = THREE.LinearFilter;
+  tintTex.needsUpdate = true;
+  const landRT = new THREE.WebGLRenderTarget(LAND_W, LAND_H, { type: THREE.HalfFloatType, depthBuffer: false });
+  const newSeed = () => new THREE.Vector2(Math.random() * 160, Math.random() * 160);
+  const seeds = [newSeed(), newSeed(), newSeed(), new THREE.Vector2()];
+  const uniforms = { uPeaks: { value: peaksTex }, uLand: { value: landRT.texture }, uSeeds: { value: seeds }, uMap: { value: mapTex }, uW: { value: worldW }, uPx: { value: 200 }, uTint: { value: tintTex } };
 
   // 粒: 奥から手前まで、1 列おきに半分ずらして敷きつめる。ほんの少しだけばらす
   const count = COLS * ROWS,
@@ -173,7 +255,7 @@ export function createShakeField({ worldW }) {
   geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
   const points = new THREE.Points(
     geo,
-    new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, depthTest: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor })
+    new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, depthTest: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor })
   );
   points.renderOrder = -1; // いちばん奥
 
@@ -194,7 +276,50 @@ export function createShakeField({ worldW }) {
   points.frustumCulled = hide.frustumCulled = false;
   const group = new THREE.Group();
   group.name = 'shake';
-  group.add(hide, points);
+  const spray = createSpray({ uniforms, ground: GROUND, deep: DEEP, runs: [RUN, CREST_RUN] });
+  group.add(hide, points, spray.points);
+
+  // 地形を絵に描く。種が替わったときと、画面の幅が変わったときだけ
+  const landScene = new THREE.Scene(),
+    landCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
+    landQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: { uW: uniforms.uW, uSeeds: uniforms.uSeeds }, vertexShader: LAND_VERT, fragmentShader: LAND_FRAG, depthTest: false, depthWrite: false }));
+  landQuad.frustumCulled = false;
+  landScene.add(landQuad);
+  let stale = true;
+  function drawLand() {
+    if (!stale) return;
+    stale = false;
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(landRT);
+    renderer.render(landScene, landCamera);
+    renderer.setRenderTarget(before);
+  }
+
+  // どの地形で盛り上げるか。使い終わって平らになった地形は、すぐ新しい地形に替える。
+  // 大勢で、どれも使われ続けているときは、1 枚ずつ休ませて、空いたら替える
+  const spent = new Array(LANDS).fill(false);
+  let resting = -1;
+  function renewLands() {
+    const used = new Array(LANDS).fill(0);
+    for (const P of people.values()) for (const M of P.mounds) used[M.land]++;
+    for (let i = 0; i < LANDS; i++)
+      if (spent[i] && !used[i]) {
+        seeds[i].copy(newSeed());
+        spent[i] = false;
+        stale = true;
+        if (resting === i) resting = -1;
+      }
+    if (resting < 0 && spent.every(Boolean)) resting = used.indexOf(Math.min(...used));
+  }
+  function pickLand(P) {
+    const own = P.mounds.at(-1)?.land,
+      open = [...spent.keys()].filter((i) => i !== resting && i !== own),
+      fresh = open.filter((i) => !spent[i]),
+      from = fresh.length ? fresh : open;
+    const land = from[Math.floor(Math.random() * from.length)];
+    spent[land] = true;
+    return land;
+  }
 
   const people = new Map(); // sourceId → その人の山
   const hush = new Float32Array(MAP_W * MAP_H);
@@ -203,7 +328,7 @@ export function createShakeField({ worldW }) {
 
   // 山の中心。1 人なら画面の真ん中、増えたら、ほかの人から遠い所を選ぶ
   function freeSpot(taken) {
-    if (!taken.length) return { x: 0, y: -0.5 };
+    if (!taken.length) return { x: (Math.random() - 0.5) * worldW * 0.14, y: -0.5 + (Math.random() - 0.5) * 0.9 };
     const many = clamp01(taken.length / 12);
     let best = null;
     for (let i = 0; i < 40; i++) {
@@ -220,23 +345,37 @@ export function createShakeField({ worldW }) {
   function hear(sourceId, d, at = null, taken = []) {
     if (!Number.isFinite(d.x) || !Number.isFinite(d.y)) return; // 向きの分からない振りは、形にできない
     const z = Number.isFinite(d.z) ? d.z : 0,
-      size = Math.hypot(d.x, d.y, z);
+      size = Math.hypot(d.x, d.y, z),
+      spin = ['rollSpeed', 'pitchSpeed', 'twistSpeed'].map((key) => (Number.isFinite(d[key]) ? clamp(d[key], -1, 1) : 0)),
+      pace = Math.hypot(...spin);
     let P = people.get(sourceId);
     if (!P) {
-      if (size < START) return; // 傾けただけでは、隆起しない
+      if (size < START && pace < START) return; // ゆっくり傾けただけでは、隆起しない
       if (people.size >= PEOPLE) people.delete([...people].reduce((a, b) => (b[1].still > a[1].still ? b : a))[0]); // いちばん長く止まっている人の場所を譲ってもらう
       const spot = at ?? freeSpot([...taken, ...[...people.values()].map((o) => o.home)]);
       P = {
         home: { x: spot.x, y: spot.y },
-        at: null, // いまの山の中心
+        at: null, // いまの中心
+        mounds: [], // 山。最後のものが、いま振っている山。ほかは、沈んでいく前の山
+        waves: { dir: null, along: 0, peak: 0, rested: 0, big: -Infinity, list: [] }, // 広がっている途中の波。ひと振りごとに、先端の乱れ方が違う
+        crests: { dir: null, along: 0, peak: 0, rested: 0, big: -Infinity, list: [] }, // 波頭も同じ
+        stroke: null, // いまのひと振りの向き { x, y, z, turning }
+        renewed: Infinity, // 山が替わってからの秒数
+        rested: Infinity, // 手が止まっていた秒数
         want: [0, 0, 0],
         v: [0, 0, 0],
         past: new Float32Array(STEPS * 2), // 手の速度の記録
+        spin: [0, 0, 0], // 回す速さ(右へ・奥へ・ひねり)
+        wantSpin: [0, 0, 0],
+        turns: new Float32Array(STEPS * 4), // 回す速さと、渦の腕の角度の記録
+        arm: 0,
+        spun: Infinity, // 最後に素早く回してからの秒数
         clock: 0,
         step: -1,
         along: [0, 0], // 最近の振りの向き(行きと帰りは、同じ向きとして数える)
         tilt: { roll: 0, pitch: 0, twist: 0 },
         angle: null,
+        tone: 0, // その人の色の番号(tones.js)
         power: 0,
         glow: 0,
         still: 0,
@@ -248,30 +387,239 @@ export function createShakeField({ worldW }) {
     }
     const cap = 1 / Math.max(1, size); // どれだけ強く振っても、上限は全員同じ
     P.want = [d.x * cap, d.y * cap, z * cap];
+    P.wantSpin = spin.map((n) => n / Math.max(1, pace));
     for (const key of ['roll', 'pitch', 'twist']) if (Number.isFinite(d[key])) P.tilt[key] = clamp(d[key], -1, 1);
     P.angle ??= { ...P.tilt };
     if (at) P.home = { x: at.x, y: at.y };
-    if (size >= START) {
+    if (size >= START || pace >= START) {
       P.still = 0;
       P.gone = false;
     }
     P.quiet = 0;
+    if (typeof d.hue === 'number') P.tone = toneOf(d.hue);
   }
   function leave(sourceId) {
     const P = people.get(sourceId);
     if (!P) return;
     P.want = [0, 0, 0];
+    P.wantSpin = [0, 0, 0];
     P.gone = true;
+  }
+
+  // 先端の乱れの模様(くり返せる)。[進みの速い遅い, 高さ] を -1〜1 で
+  const GRAIN = 256,
+    GRAIN_PER = GRAIN / 16; // 長さ 16 でひと回り
+  const grain = (() => {
+    const octave = (n) => {
+      const v = Float32Array.from({ length: n * n }, () => Math.random() * 2 - 1),
+        s = (k) => k * k * (3 - 2 * k);
+      return (x, y) => {
+        const i = Math.floor(x * n),
+          j = Math.floor(y * n),
+          a = s(x * n - i),
+          at = (p, q) => v[(q % n) * n + (p % n)];
+        return mix(mix(at(i, j), at(i + 1, j), a), mix(at(i, j + 1), at(i + 1, j + 1), a), s(y * n - j));
+      };
+    };
+    const out = new Float32Array(GRAIN * GRAIN * 2),
+      warpX = octave(5),
+      warpY = octave(5),
+      wild = octave(6); // 荒れる所と、なめらかに続く所の分かれ方
+    for (let c = 0; c < 2; c++) {
+      const wide = octave(4),
+        mid = octave(11),
+        small = octave(27),
+        fine = octave(61);
+      for (let i = 0; i < GRAIN * GRAIN; i++) {
+        const u = (i % GRAIN) / GRAIN,
+          v = Math.floor(i / GRAIN) / GRAIN,
+          x = (u + 0.07 * warpX(u, v) + 1) % 1, // ゆがめて、こぶが等間隔に並ばないようにする
+          y = (v + 0.07 * warpY(u, v) + 1) % 1,
+          k = clamp01(0.5 + 1.5 * wild(x, y)),
+          rough = k * k * (3 - 2 * k);
+        out[i * 2 + c] = clamp((c ? 0.45 : 1.1) * wide(x, y) + rough * (1.15 * mid(x, y) + 0.6 * small(x, y) + 0.3 * fine(x, y)) - (c ? 0.25 * rough : 0), -1, 1);
+      }
+    }
+    return out;
+  })();
+  // 手が折り返すたびに、次の波の乱れ方を決める。走っている途中の波は、生まれたときの乱れ方のまま
+  const vary = () => 1 + (Math.random() * 2 - 1) * VARY;
+  function mark(P, trail, v, dt, run) {
+    const size = Math.hypot(...v),
+      d = trail.dir,
+      along = d ? v[0] * d[0] + v[1] * d[1] + v[2] * d[2] : 0,
+      back = d && trail.peak > 0.12 && along < 0; // はっきり振ったあと、逆へ動き始めた
+    if (back || (size > 0.1 && (!d || trail.rested > 0.12))) {
+      // 折り返した瞬間(前のコマとの間で、ちょうど 0 になった時刻)から、次の波とする
+      const turned = back ? P.clock + (dt * trail.along) / Math.max(1e-6, trail.along - along) : P.clock;
+      // 振り続けている間は、大きな波を間引く(毎回出すと、画面が波で埋まる)。強さは生まれたときに決めて、途中では変えない
+      const big = trail.rested > 0.12 || !trail.list.length || turned - trail.big > GAP;
+      if (big) trail.big = turned;
+      if (trail.list.length) trail.list[0].end = turned / STEP; // 前の波は、ここまで
+      trail.list.unshift({ gain: big ? 1 : BETWEEN * Math.max(0, 1 - 3 * (P.crowd ?? 0)), end: Infinity, at: turned / STEP - (trail.list.length ? 0 : JOIN), big, cx: P.at.x, cy: P.at.y, rough: ROUGH * vary(), tongue: TONGUE * vary(), fine: vary(), jets: big ? makeJets() : null, dir: null, peak: 0, strong: 0, twist: 0, x: Math.random() * GRAIN, y: Math.random() * GRAIN }); // 新しい順。場所(cx, cy)は、生まれたときのまま動かない
+      const old = P.clock / STEP - STEPS,
+        end = trail.list.findIndex((w) => w.at < old);
+      if (end >= 0) trail.list.length = end + 1;
+      trail.dir = v.map((n) => n / Math.max(size, 1e-6));
+      trail.peak = trail.along = size;
+    } else {
+      trail.along = Math.max(0, along);
+      if (size > trail.peak) {
+        trail.peak = size;
+        if (size > 0.1) trail.dir = v.map((n) => n / size); // 向きは、いちばん強いときに合わせる
+      }
+    }
+    trail.rested = size < 0.1 ? trail.rested + dt : 0;
+    // 走っていく波の先端の、あちこちから粒が噴き出す。強さと向きは、その振りのいちばん強いとき
+    const now = trail.list[0];
+    if (now && size > now.peak) {
+      now.peak = Math.min(1, size);
+      const k = clamp01((now.peak - GENTLE[0]) / (GENTLE[1] - GENTLE[0]));
+      now.strong = k * k * (3 - 2 * k);
+      now.dir = Math.atan2(v[1], v[0]);
+      now.twist = trail === P.crests ? v[2] : 0;
+    }
+    for (const w of trail.list) if (w.jets) throwGrains(P, w, dt, run, trail === P.crests ? 1 : 0);
+  }
+  // 画面の場所 → 大地の上の場所(シェーダーの flatAt の逆)
+  function toGround(x, y) {
+    const c = 1 - ((y - FLOOR_Y) * (1 - FAR)) / SPAN;
+    return { x: x / c, v: (1 / c - 1) / (1 / FAR - 1), h: heightNear(x, y) };
+  }
+  // 盛り上がる山のふもとから、外へ粒が飛び出す。山の上には出さない。高く速く盛り上がるほど多い
+  function pushGrains(P, M, grown) {
+    const crowd = P.crowd ?? 0;
+    spray.pour(grown * (1 - 0.97 * crowd), {
+      front: (a) => {
+        const r = M.R * (1 + 0.55 * Math.random()),
+          x = M.x + Math.cos(a) * r,
+          y = M.y + Math.sin(a) * r * SQUASH;
+        return y < FLOOR_Y + 0.05 || y > TOP - 0.4 || Math.abs(x) > worldW * 0.6 ? null : toGround(x, y);
+      },
+      power: P.power,
+      scale: runSmall(P),
+      tone: P.tone,
+    });
+  }
+  function throwGrains(P, w, dt, run, kind) {
+    const since = P.clock - w.at * STEP,
+      crowd = P.crowd ?? 0,
+      small = mix(1, SMALL, crowd);
+    if (since > 0.5) w.jets = null;
+    if (!w.jets || w.peak < 0.15) return;
+    const r = START_R * small * 0.85 + distance(Math.max(0, since), run) * runSmall(P);
+    const front = (a) => {
+      const g = grain[grainAt(w, Math.cos(a) * r, Math.sin(a) * r, r, mix(1, 0.3, crowd))],
+        far = r / (1 + w.rough * g), // 乱れた先端の、本当の場所
+        x = w.cx + Math.cos(a) * far,
+        y = w.cy + Math.sin(a) * far * SQUASH;
+      if (y < FLOOR_Y + 0.05 || y > TOP - 0.4 || Math.abs(x) > worldW * 0.6) return null;
+      return toGround(x, y);
+    };
+    for (const J of w.jets)
+      if (since >= J.from && since < J.from + J.time) spray.emit(J, { front, a: w.dir + J.turn * (Math.abs(w.twist) > 0.6 * w.peak ? 2.6 : 1), power: w.peak, twist: w.twist, amount: w.strong * (1 - 0.97 * crowd), dt, kind, since, scale: runSmall(P), tone: P.tone }); // ひねりは、全方向へ
+  }
+  // 画面の場所 (x, y) の、大地のだいたいの高さ(シェーダーの heightAt を簡単にしたもの)
+  function heightNear(x, y) {
+    const i = clamp(Math.floor((x / (worldW * 1.1) + 0.5) * MAP_W), 0, MAP_W - 1),
+      j = clamp(Math.floor(((y - FLOOR_Y) / SPAN) * MAP_H), 0, MAP_H - 1),
+      o = (j * MAP_W + i) * 4,
+      up = 1.9 * (1 - Math.exp(-map[o] / 1.9));
+    return HEIGHT * up * (0.4 + 0.35 * up * up) + 0.8 * map[o + 1] + 2.6 * (1 - Math.exp(-map[o + 3] / 2.6));
+  }
+  // 中心から (x, y) の所を、振り list[i] の波がいま通っているか。通っていれば、乱れを入れた距離と、高さの倍率を hit に入れる。
+  // 波はひと振りごとに別々に走り、重なった所は足し合わせる(どちらかを選ぶと、途中で切れて段差になる)
+  const JOIN = 0.025 / STEP; // ぼかす長さ(0.025 秒)。長いと、速い振りの波が細くなる
+  const HOT = SNAP[0] / STEP,
+    COOL = SNAP[1] / STEP;
+  const hit = new Float64Array(3); // [乱れを入れた距離, 高さの倍率, 表の場所]。 配列にしておくと、場所ごとの計算が速い
+  function grainAt(w, x, y, r, small) {
+    const k = ((TONGUES * w.fine) / Math.max(r, 0.001) + 0.16 / small) * GRAIN_PER,
+      gx = (x * k + GRAIN * 64 + w.x) | 0,
+      gy = (y * k + GRAIN * 64 + w.y) | 0;
+    return ((gy & (GRAIN - 1)) * GRAIN + (gx & (GRAIN - 1))) * 2;
+  }
+  function passing(list, i, x, y, r, now, delay, perRing, rings, small) {
+    // 向きごとに分かれた、外へのびる舌。進むにつれて、少しずつ形が変わる
+    const w = list[i],
+      o = grainAt(w, x, y, r, small),
+      reached = r * (1 + w.rough * grain[o]),
+      ringAt = (reached * perRing + 0.5) | 0;
+    if (ringAt > rings) return false;
+    const born = now - delay[ringAt]; // いまここを通っている所が、中心を出た時刻
+    const since = born - w.at,
+      left = w.end - born;
+    if (since <= 0 || left <= 0) return false;
+    hit[0] = reached;
+    hit[2] = ringAt * 7;
+    // 振りの始まりと終わりは、ごく短くぼかす(次の波との境目に、段差ができないように)
+    // 先端が通ったら、すぐ引く
+    const hot = HOT * (1 + WIDEN * delay[ringAt] * STEP);
+    hit[1] = w.gain * w.strong * Math.min(1, since / JOIN) * Math.min(1, left / JOIN) * (since > hot ? Math.exp((hot - since) / COOL) : 1) * Math.max(0.04, 1 + w.tongue * grain[o + 1] * Math.min(1, r / small));
+    return true;
+  }
+
+  // 新しい山を立てる。中心から少しずらすので、振るたびに違う所が盛り上がる
+  function raise(P, d) {
+    const wild = Math.random() * Math.PI * 2;
+    P.mounds.push({ land: pickLand(P), rise: 0, dx: d.x * SCATTER[0] + Math.cos(wild) * SCATTER[1], dy: d.y * SCATTER[0] + Math.sin(wild) * SCATTER[1] });
+    P.renewed = 0;
+  }
+  // ひと振りの始まりを見つけて、新しい山を生む: 止まっていた手が動いたとき、または、振りが折り返したとき
+  function swing(P, dt, s) {
+    const pace = Math.hypot(...P.spin),
+      turning = s < 0.15 && pace > s, // 振らずに、素早く回しているだけ
+      [x, y, z] = turning ? P.spin : P.v,
+      size = turning ? pace : s;
+    P.renewed += dt;
+    if (size > 0.12) {
+      const d = { x: x / size, y: y / size, z: z / size, turning },
+        o = P.stroke,
+        start = !P.mounds.length || P.rested > 0.25,
+        back = o && o.turning === turning && d.x * o.x + d.y * o.y + d.z * o.z < -0.3;
+      if (start || back || !o) P.stroke = d;
+      if (start || (back && P.renewed > RENEW)) raise(P, d);
+      P.rested = 0;
+    } else P.rested += dt;
+
+    const small = mix(1, SMALL, P.crowd),
+      now = P.mounds.at(-1);
+    for (const M of P.mounds) if (M !== now) M.tall = M.tall * Math.exp(-dt / SINK) - 0.15 * dt; // 前の山は、その場で沈むだけ。だらだら残さず、きっちり平らになる
+    P.mounds = P.mounds.filter((M) => M === now || M.tall > 0);
+    if (!now) return;
+    now.rise += (1 - now.rise) * ease(dt, GROW);
+    now.tall = now.rise * P.glow * mix(REMAIN, 1, Math.pow(Math.min(1, P.power * 1.12), PUNCH)) * mix(1, 0.62, P.crowd);
+    const grown = now.tall - (now.was ?? 0); // このコマで、どれだけ盛り上がったか
+    now.was = now.tall;
+    now.R = mix(SIZE[0], SIZE[1], P.power) * small;
+    const wide = mix(...SIZE, 0.5) * small; // ずれる幅は、振りの強さで変えない(山が横すべりしないように)
+    now.x = clamp(P.at.x + now.dx * wide, -worldW * 0.48, worldW * 0.48);
+    now.y = clamp(P.at.y + now.dy * wide * SQUASH, FLOOR_Y + 0.4, 3.8);
+    now.long = Math.min(1, Math.hypot(...P.along) * 2.5);
+    now.axis = Math.atan2(P.along[1], P.along[0]) / 2;
+    now.twist = P.angle.twist;
+    // 盛り上がるときと、振っている間ずっと、いまの山のふもとから粒が出る
+    // 弱い振りでは、ほとんど出ない
+    const shed = P.power * P.power * (Math.max(0, grown) + POUR * P.power * now.tall * dt);
+    if (shed > 0.002) pushGrains(P, now, shed);
   }
 
   function advance(P, dt, moving) {
     P.quiet += dt;
-    if (P.quiet > STALE) P.want = [0, 0, 0];
+    if (P.quiet > STALE) {
+      P.want = [0, 0, 0];
+      P.wantSpin = [0, 0, 0];
+    }
     const k = ease(dt, 0.02);
-    for (let i = 0; i < 3; i++) P.v[i] += (P.want[i] - P.v[i]) * k;
+    for (let i = 0; i < 3; i++) {
+      P.v[i] += (P.want[i] - P.v[i]) * k;
+      P.spin[i] += (P.wantSpin[i] - P.spin[i]) * k;
+    }
+    P.arm -= P.spin[2] * ARM_TURN * dt;
+    P.spun = Math.hypot(...P.spin) > 0.02 ? 0 : P.spun + dt;
     const [x, y, z] = P.v,
       s = clamp01(Math.hypot(x, y, z));
-    P.still = Math.hypot(...P.want) < START ? P.still + dt : 0;
+    P.still = Math.hypot(...P.want) < START && Math.hypot(...P.wantSpin) < START ? P.still + dt : 0;
     P.power += (s - P.power) * ease(dt, s > P.power ? GROW : CALM);
     const on = !P.gone && P.still < HOLD;
     P.glow += ((on ? 1 : 0) - P.glow) * ease(dt, on ? GROW : FADE);
@@ -290,65 +638,233 @@ export function createShakeField({ worldW }) {
     P.at ??= { ...to };
     P.at.x += (to.x - P.at.x) * ease(dt, FOLLOW);
     P.at.y += (to.y - P.at.y) * ease(dt, FOLLOW);
+    mark(P, P.waves, P.v, dt, RUN);
+    mark(P, P.crests, P.spin, dt, CREST_RUN);
+    swing(P, dt, s);
     P.clock += dt;
     const last = Math.floor(P.clock / STEP) + 1;
     for (let j = Math.max(0, P.step + 1, last - STEPS + 1); j <= last; j++) {
       P.past[(j % STEPS) * 2] = x;
       P.past[(j % STEPS) * 2 + 1] = y;
+      P.turns.set([P.spin[0], P.spin[1], P.spin[2], P.arm], (j % STEPS) * 4);
     }
     P.step = last - 1; // 次の目盛りは、着くまで書き直す
   }
 
-  // その人の山と波を、地図に足す
-  function stamp(P) {
-    const small = mix(1, SMALL, P.crowd),
-      R = mix(SIZE[0], SIZE[1], P.power) * small,
-      tall = P.glow * mix(REMAIN, 1, Math.pow(Math.min(1, P.power * 1.12), PUNCH)) * mix(1, 0.62, P.crowd),
-      reach = REACH * mix(1, 0.2, P.crowd),
-      far = Math.max(R * 2.2, reach * 2.6),
-      dx = (worldW * 1.1) / MAP_W,
-      dy = SPAN / MAP_H,
-      x0 = Math.max(0, Math.floor((P.at.x - far + worldW * 0.55) / dx)),
-      x1 = Math.min(MAP_W - 1, Math.ceil((P.at.x + far + worldW * 0.55) / dx)),
-      y0 = Math.max(0, Math.floor((P.at.y - far * SQUASH - FLOOR_Y) / dy)),
-      y1 = Math.min(MAP_H - 1, Math.ceil((P.at.y + far * SQUASH - FLOOR_Y) / dy)),
-      long = Math.min(1, Math.hypot(...P.along) * 2.5),
-      axis = Math.atan2(P.along[1], P.along[0]) / 2,
-      ax = Math.cos(axis),
-      ay = Math.sin(axis),
-      sx = 1 / (R * (1 + STRETCH * long)),
-      sy = 1 / (R * (1 - STRETCH * 0.5 * long)),
-      twist = P.angle.twist,
-      now = P.clock / STEP;
-    for (let j = y0; j <= y1; j++) {
-      const y = (FLOOR_Y + (j + 0.5) * dy - P.at.y) / SQUASH;
-      for (let i = x0; i <= x1; i++) {
-        const x = (i + 0.5) * dx - worldW * 0.55 - P.at.x,
-          r = Math.hypot(x, y),
-          o = (j * MAP_W + i) * 4;
-        if (r > far) continue;
-        const u = (x * ax + y * ay) * sx,
-          v = (y * ax - x * ay) * sy,
-          q = u * u + v * v;
-        if (q < 5) {
-          let up = Math.exp(-q * 1.1);
-          if (Math.abs(twist) > 0.02) up *= 1 + SPIRAL * Math.abs(twist) * Math.min(1, q * 3) * Math.sin(2 * Math.atan2(y, x) + Math.sign(twist) * (r / R) * 5);
-          map[o] += tall * up;
-        }
-        // 波: 手が動いた側が持ち上がり、反対側が沈む。それが中心から外へ走っていく
-        const back = now - r / SPEED / STEP;
-        if (back > 0 && r / SPEED / STEP < STEPS - 3) {
-          const n = Math.floor(back),
-            m = back - n,
-            a = (n % STEPS) * 2,
-            b = ((n + 1) % STEPS) * 2,
-            hx = P.past[a] + (P.past[b] - P.past[a]) * m,
-            hy = P.past[a + 1] + (P.past[b + 1] - P.past[a + 1]) * m,
-            edge = 1 - r / far;
-          map[o + 1] += (WAVE * mix(1, 0.6, P.crowd) * (hx * x + hy * y) * Math.exp(-r / reach) * edge) / (r + 0.6 * small);
-        }
+  // 中心からの距離ごとの、波と波頭の強さの表。距離 r には、r だけ走ってくる前の手の動きが届いている。
+  // 場所ごとに計算すると、大勢のときに重いので、1 人につき 1 回だけ、距離の分だけ計算しておく
+  const RINGS = 320,
+    ring = new Float32Array((RINGS + 1) * 7); // 波 x, y / 波頭の向き x, y / 渦の強さ、渦の腕の角度 cos, sin
+  // 山のふもとから外へ、どれだけ離れているか(ふもとの内側は 0。境目はなめらか)。small = 大勢のとき、山と一緒に縮む割合
+  const SOFT = 0.3;
+  const outside = (r, small) => SOFT * small * Math.log((1 + Math.exp((r / small - START_R) / SOFT)) / (1 + Math.exp(-START_R / SOFT)));
+  // 走り出して t 秒後に、ふもとからどれだけ離れているか。弾けて飛び出し、減速し、残った勢いで抜けていく
+  const distance = (t, [long, brake, cruise]) => long * (1 - Math.exp(-t / brake)) + cruise * t;
+  // その逆: out だけ離れた所へ届くまでの時間(STEP を 1 とする)。式では逆にできないので、はじめに表を作っておく
+  const TABLE = 50; // 距離 1 あたりの目盛り
+  const arrival = (run) => {
+    let t = 0;
+    return Float32Array.from({ length: 40 * TABLE + 2 }, (_, i) => {
+      while (distance(t, run) < i / TABLE) t += 0.0005;
+      return t / STEP;
+    });
+  };
+  const waveArrival = arrival(RUN),
+    crestArrival = arrival(CREST_RUN);
+  const travel = (out, table, small) => {
+    const w = Math.min(40, out / small) * TABLE,
+      i = w | 0;
+    return mix(table[i], table[i + 1], w - i);
+  };
+  const runSmall = (P) => mix(1, 0.55, P.crowd ?? 0); // 大勢のとき、走る速さが縮む割合
+  const waveDelay = new Float64Array(RINGS + 1), // 距離ごとの、届くまでの時間の表
+    crestDelay = new Float64Array(RINGS + 1);
+  function fillRings(P, far, limit, reach, small, crests, rings) {
+    const now = P.clock / STEP,
+      waveHigh = WAVE * mix(1, 0.6, P.crowd),
+      crestHigh = CREST * mix(1, 0.6, P.crowd),
+      runs = runSmall(P),
+      crestSmall = mix(1, 0.3, P.crowd);
+    ring.fill(0);
+    for (let k = 0; k <= rings; k++) {
+      const r = (k / rings) * far,
+        out = outside(r, small),
+        end = clamp01((1 - r / limit) / 0.35), // 大勢のときだけ、途中で消える
+        edge = Math.min(1, r / (START_R * small)) * end, // 山の中では控えめに(山がぐらぐらしないように)
+        o = k * 7;
+      // 波: 手が動いた側が持ち上がり、反対側が沈む。それが中心から外へ走っていく
+      let ago = (waveDelay[k] = travel(out, waveArrival, runs)),
+        back = now - ago;
+      if (back > 0 && ago < STEPS - 3) {
+        const n = Math.floor(back),
+          a = (n % STEPS) * 2,
+          b = ((n + 1) % STEPS) * 2,
+          vx = mix(P.past[a], P.past[b], back - n),
+          vy = mix(P.past[a + 1], P.past[b + 1], back - n),
+          k1 = ((waveHigh * edge) / Math.sqrt(1 + out / reach)) / ((r + 0.6 * small) * Math.pow(Math.max(0.02, Math.hypot(vx, vy)), 0.35)); // 立ち上がりを鋭く
+        ring[o] = vx * k1;
+        ring[o + 1] = vy * k1;
+      }
+      if (!crests) continue;
+      // 波頭: 回した瞬間の速さと向きのまま、外へ飛んでいく。ひねりは、回りながら水をまくように、渦の腕になる
+      ago = crestDelay[k] = travel(out, crestArrival, runs);
+      back = now - ago;
+      if (back <= 0 || ago >= STEPS - 3) continue;
+      const n = Math.floor(back),
+        a = (n % STEPS) * 4,
+        b = ((n + 1) % STEPS) * 4,
+        T = P.turns,
+        at = (c) => mix(T[a + c], T[b + c], back - n),
+        right = at(0),
+        away = at(1),
+        flick = Math.hypot(right, away),
+        twist = Math.abs(at(2));
+      if (flick >= 0.01) {
+        // 場所ごとの計算で 2 乗するので、ここでは平方根にしておく
+        const high = Math.sqrt(crestHigh * edge * Math.pow(flick, CREST_PUNCH) * Math.pow(1 + out / (mix(...CREST_REACH, flick) * crestSmall), -0.8)) / (flick * (r + 0.25 * crestSmall));
+        ring[o + 2] = right * high;
+        ring[o + 3] = away * high;
+      }
+      if (twist >= 0.01) {
+        ring[o + 4] = crestHigh * edge * Math.pow(twist, CREST_PUNCH) * Math.min(1, r / (0.5 * crestSmall)) * Math.pow(1 + out / (mix(...CREST_REACH, twist) * crestSmall), -0.8);
+        ring[o + 5] = Math.cos(2 * at(3));
+        ring[o + 6] = Math.sin(2 * at(3));
       }
     }
+  }
+
+  function dye(o, k, color) {
+    if (k < 0.01) return;
+    tint[o] += color.r * k;
+    tint[o + 1] += color.g * k;
+    tint[o + 2] += color.b * k;
+    tint[o + 3] += k;
+  }
+  // その人の山と波を、地図に足す
+  function stamp(P) {
+    const color = toneColors[P.tone];
+    for (const M of P.mounds) stampMound(M, color);
+    const small = mix(1, SMALL, P.crowd),
+      reach = REACH * mix(1, 0.2, P.crowd),
+      limit = P.crowd <= CROWD_FAR[0] ? Infinity : CROWD_FAR[1] / Math.max(0.1, (P.crowd - CROWD_FAR[0]) / (1 - CROWD_FAR[0]));
+    // 波の中心から、画面のいちばん遠い角まで
+    let corner = 0;
+    for (const list of [P.waves.list, P.crests.list]) for (const w of list) corner = Math.max(corner, Math.hypot(worldW * 0.52 + Math.abs(w.cx), Math.max(w.cy - FLOOR_Y, TOP - w.cy) / SQUASH));
+    if (!corner) return;
+    const far = Math.min(limit, corner * (1 + ROUGH)),
+      crests = P.spun < travel(far, crestArrival, runSmall(P)) * STEP + 0.3; // 波頭が残っている間だけ計算する
+    const rings = Math.min(RINGS, Math.ceil(far / 0.04)); // 地図のマスより細かければ足りる
+    fillRings(P, far, limit, reach, small, crests, rings);
+    const now = P.clock / STEP,
+      rough = mix(1, 0.3, P.crowd),
+      perRing = rings / far,
+      dx = (worldW * 1.1) / MAP_W,
+      dy = SPAN / MAP_H,
+      gone = HOT * (1 + WIDEN * Math.min(waveDelay[rings], STEPS) * STEP) + COOL * 3.5; // 先端が通って、平らに戻るまで
+    // 波は 1 つずつ、生まれた場所を中心に広がる。先端が通っている輪の帯だけを見る(大勢でも軽いように)
+    const each = (list, delay, isCrest) => {
+      for (let n = 0; n < list.length; n++) {
+        const w = list[n],
+          age = now - w.at,
+          done = now - Math.min(w.end, w.at + gone); // これより早く届いた所は、もう通り過ぎた
+        if (w.gain <= 0.1 || age <= 0 || done >= delay[rings]) continue;
+        let a = 0,
+          b = rings;
+        while (a < rings && delay[a] < done) a++;
+        while (b > 0 && delay[b] > age) b--;
+        // 乱れの幅(先に走る舌と、遅れる所)の分だけ、広く見る
+        const from = Math.max(0, a - 1) / perRing / (1 + w.rough),
+          to = Math.min(far, (b + 1) / perRing / (1 - w.rough)),
+          y0 = Math.max(0, Math.ceil((w.cy - to * SQUASH - FLOOR_Y) / dy - 0.5)),
+          y1 = Math.min(MAP_H - 1, Math.floor((w.cy + to * SQUASH - FLOOR_Y) / dy - 0.5));
+        for (let j = y0; j <= y1; j++) {
+          const y = (FLOOR_Y + (j + 0.5) * dy - w.cy) / SQUASH,
+            wide = Math.sqrt(Math.max(0, to * to - y * y)),
+            skip = from * from > y * y ? Math.sqrt(from * from - y * y) : 0, // 内側は、もう平ら
+            x0 = Math.max(0, Math.ceil((w.cx - wide + worldW * 0.55) / dx - 0.5)),
+            x1 = Math.min(MAP_W - 1, Math.floor((w.cx + wide + worldW * 0.55) / dx - 0.5)),
+            jump = Math.floor((w.cx + skip + worldW * 0.55) / dx - 0.5);
+          for (let i = x0; i <= x1; i++) {
+            const x = (i + 0.5) * dx - worldW * 0.55 - w.cx;
+            if (skip && x > -skip && x < skip && i < jump) {
+              i = jump - 1;
+              continue;
+            }
+            const r = Math.sqrt(x * x + y * y);
+            if (!passing(list, n, x, y, r, now, delay, perRing, rings, rough)) continue;
+            const o = (j * MAP_W + i) * 4,
+              c = hit[2],
+              lift = hit[1];
+            if (!isCrest) {
+              const high = ((ring[c] * x + ring[c + 1] * y) * (r > 0 ? hit[0] / r : 1)) * lift; // 表は、乱れを入れた距離での強さ
+              map[o + 1] += high;
+              dye(o, Math.abs(high), color);
+              continue;
+            }
+            const ahead = ((ring[c + 2] * x + ring[c + 3] * y) * hit[0]) / Math.max(r, 0.001); // 回した向きの側だけ
+            const before = map[o + 3];
+            if (ahead > 0) map[o + 3] += ahead * ahead * lift;
+            if (ring[c + 4] > 0 && r > 0) {
+              const blade = 0.5 + (0.5 * ((x * x - y * y) * ring[c + 5] + 2 * x * y * ring[c + 6])) / (r * r); // 腕の向きとの近さ
+              map[o + 3] += ring[c + 4] * blade * blade * blade * lift;
+            }
+            dye(o, map[o + 3] - before, color);
+          }
+        }
+      }
+    };
+    each(P.waves.list, waveDelay, false);
+    if (crests) each(P.crests.list, crestDelay, true);
+  }
+  // 地図のうち、at から横 wide・縦 high までのマスを順に見る(x, y = at からの距離。斜めから見た分は戻してある)
+  function around(at, wide, high, visit) {
+    const dx = (worldW * 1.1) / MAP_W,
+      dy = SPAN / MAP_H,
+      x0 = Math.max(0, Math.floor((at.x - wide + worldW * 0.55) / dx)),
+      x1 = Math.min(MAP_W - 1, Math.ceil((at.x + wide + worldW * 0.55) / dx)),
+      y0 = Math.max(0, Math.floor((at.y - high * SQUASH - FLOOR_Y) / dy)),
+      y1 = Math.min(MAP_H - 1, Math.ceil((at.y + high * SQUASH - FLOOR_Y) / dy));
+    for (let j = y0; j <= y1; j++) {
+      const y = (FLOOR_Y + (j + 0.5) * dy - at.y) / SQUASH;
+      for (let i = x0; i <= x1; i++) visit((i + 0.5) * dx - worldW * 0.55 - at.x, y, (j * MAP_W + i) * 4);
+    }
+  }
+  const HILL = Float32Array.from({ length: 1001 }, (_, i) => Math.exp((-i / 200) * 1.1)); // 山のすそ野の形
+  // cos と sin の表(0〜20 ラジアン)。場所ごとに計算すると重い
+  const COS = Float32Array.from({ length: 2001 }, (_, i) => Math.cos(i / 100)),
+    SIN = Float32Array.from({ length: 2001 }, (_, i) => Math.sin(i / 100));
+  function stampMound({ x: cx, y: cy, R, tall, long, axis, twist, land }, { r, g, b }) {
+    const ax = Math.cos(axis),
+      ay = Math.sin(axis),
+      sx = 1 / (R * (1 + STRETCH * long)),
+      sy = 1 / (R * (1 - STRETCH * 0.5 * long));
+    const swirl = SPIRAL * Math.abs(twist),
+      side = Math.sign(twist),
+      wind = 500 / R;
+    // 見えないほど低いすそ野は、計算しない(沈みかけの山ほど、狭い範囲ですむ)
+    const end = Math.min(5, Math.log(Math.max(1.001, tall / 0.004)) / 1.1),
+      wide = Math.sqrt(end * ((ax * ax) / (sx * sx) + (ay * ay) / (sy * sy))),
+      high = Math.sqrt(end * ((ay * ay) / (sx * sx) + (ax * ax) / (sy * sy)));
+    around({ x: cx, y: cy }, wide, high, (x, y, o) => {
+      const u = (x * ax + y * ay) * sx,
+        v = (y * ax - x * ay) * sy,
+        q = u * u + v * v;
+      if (q >= end) return;
+      let up = HILL[(q * 200) | 0];
+      if (swirl > 0.015 && q > 0) {
+        // sin(2 × 方角 + 巻き) を、方角を求めずに計算する
+        const rr = x * x + y * y,
+          a = Math.min(2000, (Math.sqrt(rr) * wind) | 0);
+        up *= 1 + (swirl * Math.min(1, q * 3) * (2 * x * y * COS[a] + (x * x - y * y) * side * SIN[a])) / rr;
+      }
+      map[o] += tall * up;
+      peaks[o + land] += tall * up;
+      const k = tall * up;
+      tint[o] += r * k;
+      tint[o + 1] += g * k;
+      tint[o + 2] += b * k;
+      tint[o + 3] += k;
+    });
   }
 
   // 描いている球の通った所を、しばらく静かにする
@@ -369,7 +885,8 @@ export function createShakeField({ worldW }) {
           const x = ((i + 0.5 - cx) * dx) / HUSH,
             y = ((j + 0.5 - cy) * dy) / HUSH,
             o = j * MAP_W + i,
-            to = Math.exp(-(x * x + y * y));
+            seedAt = ((j & (GRAIN - 1)) * GRAIN + (i & (GRAIN - 1))) * 2,
+            to = Math.exp(-(x * x + y * y) * (1 + HUSH_ROUGH * grain[seedAt]));
           if (to > hush[o]) hush[o] += (to - hush[o]) * ease(dt, 0.08);
         }
     }
@@ -379,32 +896,43 @@ export function createShakeField({ worldW }) {
     uniforms.uPx.value = pixelsPerUnit;
     let moving = 0;
     for (const P of people.values()) if (!P.gone && P.still < HOLD) moving++;
-    uniforms.uLime.value += ((moving > 1 ? 1 : 0) - uniforms.uLime.value) * ease(dt, 0.5);
     if (heads.length || hushed > 0) {
       yieldTo(heads, dt);
       dirty = true;
     }
+    spray.update(dt);
+    renewLands();
+    drawLand();
     if (!people.size && !dirty) return; // 誰も振っていなければ、地図はそのまま(平ら)
     dirty = people.size > 0 || hushed > 0;
     map.fill(0);
+    peaks.fill(0);
+    tint.fill(0);
     for (const [id, P] of [...people]) {
       advance(P, dt, moving);
       if (P.glow < 0.004 && (P.gone || P.still >= HOLD)) people.delete(id);
       else stamp(P);
     }
+    const toHalf = THREE.DataUtils.toHalfFloat;
     for (let i = 0; i < map.length; i += 4) {
-      half[i] = THREE.DataUtils.toHalfFloat(map[i]);
-      half[i + 1] = THREE.DataUtils.toHalfFloat(map[i + 1]);
-      half[i + 2] = THREE.DataUtils.toHalfFloat(hush[i / 4]);
+      for (let j = 0; j < 4; j++) {
+        const m = j === 2 ? hush[i >> 2] : map[i + j],
+          k = peaks[i + j];
+        half[i + j] = m ? toHalf(m) : 0;
+        peaksHalf[i + j] = k ? toHalf(k) : 0;
+        tintHalf[i + j] = tint[i + j] ? toHalf(tint[i + j]) : 0;
+      }
     }
-    mapTex.needsUpdate = true;
+    mapTex.needsUpdate = peaksTex.needsUpdate = tintTex.needsUpdate = true;
   }
   function resize(w) {
     worldW = uniforms.uW.value = w;
+    stale = true;
   }
   function clear() {
     people.clear();
+    spray.clear();
     dirty = true;
   }
-  return { group, hear, leave, update, resize, clear, count: () => people.size };
+  return { group, hear, leave, update, resize, clear, count: () => people.size, grains: () => spray.count() };
 }
