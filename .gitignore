@@ -169,3 +169,6 @@ print/
 
 # reference materials
 ref/
+
+# tools/shots.ts が撮った画像
+shots/

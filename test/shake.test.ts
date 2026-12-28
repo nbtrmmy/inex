@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import type { Shake } from '../shared/protocol.ts';
+import { createScene, named } from './scene.ts';
+
+const toHalf = THREE.DataUtils.toHalfFloat;   // 地図は半精度の数で入っている(大小の順は同じ)
+
+test('a shake raises the ground, tilting moves it only after a shake, and it sinks after the hand stops', () => {
+  const { experience: e, scene, tick } = createScene();
+  for (let i = 0; i < 6; i++) tick();
+  const [shake] = named(scene, 'shake');
+  const { data, width } = shake.children[1].material.uniforms.uMap.value.image;
+  const top = () => { let best = 0; for (let i = 0; i < data.length; i += 4) if (data[i] > data[best]) best = i; return { height: data[best], x: (best / 4) % width }; };
+  assert.equal(shake.visible, true);   // 大地は、いつもある
+  e.hearShake('a', undefined, { strength: 0.5 } as Shake);   // 向きの分からない振りでは、隆起しない
+  e.hearShake('a', undefined, { strength: 0, x: 0, y: 0, z: 0, roll: 1, pitch: 0, twist: 1 });   // 傾けただけでは、隆起しない
+  tick();
+  assert.equal(top().height, 0);
+  assert.equal(e.stats().shakes, 0);
+  const lean = (strength: number, roll: number) => { for (let i = 0; i < 20; i++) { e.hearShake('a', undefined, { strength, x: strength, y: 0, z: 0, roll, pitch: 0, twist: 0 }); tick(); } return top(); };
+  const middle = lean(0.8, 0), right = lean(0.8, 1), left = lean(0, -1);   // 手を止めても、傾けた先へ山が動く
+  assert.ok(middle.height > 0 && left.height > 0);
+  assert.ok(left.x < middle.x && middle.x < right.x, JSON.stringify([left, middle, right]));
+  e.hearShake('b', undefined, { strength: 0.8, x: 0, y: -0.8, z: 0 });
+  tick();
+  assert.equal(e.stats().shakes, 2);
+  e.leave('b');
+  for (let i = 0; i < 160; i++) tick();
+  assert.equal(top().height, 0);
+  assert.equal(e.stats().shakes, 0);
+});
+
+test('every swing raises another landscape in another place, and a landscape is never replaced while it is raised', () => {
+  for (const people of [1, 12]) {
+    const { experience: e, scene, tick } = createScene();
+    const { uPeaks, uSeeds } = named(scene, 'shake')[0].children[1].material.uniforms;
+    const { data, width } = uPeaks.value.image;
+    const look = () => {
+      const high = [0, 0, 0], at = [0, 0, 0];
+      for (let i = 0; i < data.length; i++) if (i % 4 < 3 && data[i] > high[i % 4]) { high[i % 4] = data[i]; at[i % 4] = (i >> 2) % width; }
+      return { high, at };
+    };
+    const seeds = () => uSeeds.value.map((v: THREE.Vector2) => `${v.x},${v.y}`), resting = seeds()[3];
+    const shapes = new Set(seeds().slice(0, 3) as string[]), places = new Set<number>();
+    let before = { ...look(), seeds: seeds() };
+    for (let n = 0; n < 90; n++) {   // 1 コマ 0.05 秒(experience が 1 コマを区切る長さ)、0.2 秒ごとに折り返す
+      const x = n % 8 < 4 ? 0.8 : -0.8;
+      for (let p = 0; p < people; p++) e.hearShake(`p${p}`, undefined, { strength: 0.8, x, y: 0, z: 0, roll: 0, pitch: 0, twist: 0 });
+      tick();
+      const now = { ...look(), seeds: seeds() };
+      for (let k = 0; k < 3; k++) if (now.seeds[k] !== before.seeds[k]) assert.ok(before.high[k] < toHalf(0.05), `landscape ${k} replaced at height ${before.high[k]}`);
+      const top = now.high.indexOf(Math.max(...now.high));
+      now.seeds.slice(0, 3).forEach((seed: string) => shapes.add(seed));
+      places.add(now.at[top]);
+      before = now;
+    }
+    assert.ok(shapes.size >= 5, `${people} people: ${shapes.size} landscapes`);
+    if (people === 1) assert.ok(places.size >= 4, `${places.size} places`);
+    assert.equal(seeds()[3], resting);   // 平らな大地の模様は、変わらない
+  }
+});

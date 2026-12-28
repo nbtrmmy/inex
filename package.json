@@ -1,28 +1,35 @@
 {
-  "name": "sa26",
+  "name": "inex",
   "version": "1.0.0",
-  "main": "index.js",
   "type": "module",
   "scripts": {
-    "dev": "node server/index.js",
-    "start": "node server/index.js",
-    "lan": "MODE=lan node server/index.js",
-    "test": "node --test",
-    "load-test": "node scripts/load-test.js",
-    "voice-demo": "node scripts/voice-demo.js"
+    "start": "node server/index.ts",
+    "dev": "node server/index.ts --watch",
+    "lan": "MODE=lan node server/index.ts",
+    "check": "tsc",
+    "test": "node --test \"test/*.test.ts\"",
+    "load-test": "node scripts/load-test.ts",
+    "voice-demo": "node scripts/voice-demo.ts"
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC",
-  "description": "",
   "dependencies": {
     "express": "^5.3.0",
     "qrcode": "^1.5.4",
     "socket.io": "^4.8.4",
-    "three": "^0.187.0",
+    "three": "^0.188.0",
     "tone": "^15.1.22"
   },
   "devDependencies": {
-    "socket.io-client": "^4.8.4"
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.19.5",
+    "@types/qrcode": "^1.5.6",
+    "@types/three": "^0.188.0",
+    "socket.io-client": "^4.8.4",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.18"
   }
 }
