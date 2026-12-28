@@ -1,5 +1,6 @@
 // スマホの揺れ(devicemotion)から、手の速度を求める。右・上・手前(持っている人のほう)が +、いちばん強い振りの長さが 1。
 // あわせて、スマホの角度も求める(-1〜1)。roll: 右が下 = +, pitch: 振り始めの持ち方より奥へ倒す = +, twist: 右へひねる = +。
+// 回す速さ(角度の変わる速さ)も求める(-1〜1)。rollSpeed: 右へ倒す = +, pitchSpeed: 奥へ倒す = +, twistSpeed: 上から見て右へ回す = +。
 // 加速度は、振りの終わりで逆を向く(止めるときの力)ので、そのままでは向きにならない。短い間だけ足し合わせて、速度にする。
 const FULL = 2.6; // いちばん強い振りとみなす手の速さ(m/s)。実機で要調整
 const QUIET = 0.45; // これより遅い動きは、振っていないとみなす(歩く・持ち直す)
@@ -7,11 +8,14 @@ const FORGET = 1; // 足し合わせた速度を忘れる時間(秒)。長いと
 const REST = 1.5; // 加速度がこれより小さい状態が(m/s²)
 const REST_TIME = 0.05; // この秒数続いたら、手は止まったとみなし、
 const SETTLE = 0.04; // この速さで 0 に戻す(止めたあとに、逆向きの膜が出ないように)
-export const GLOW = 2.5; // 手を止めてから、角度を伝え続ける秒数(shake-glow.js の HOLD と合わせる)
+export const GLOW = 2.5; // 手を止めてから、角度を伝え続ける秒数(shake-field.js の HOLD と合わせる)
 const ROLL = 0.75; // これだけ傾けたら、いっぱい(ラジアン。約 43 度)
 const PITCH = 0.7;
 const TWIST = 1.1; // これだけひねったら、いっぱい
 const UNTWIST = 1.4; // ひねりがほどける時間(秒)
+const SPIN_FULL = 10; // いちばん速い回し方とみなす速さ(ラジアン/秒。約 570 度/秒)。実機で要調整
+const SPIN_QUIET = 1; // これより遅い回し方は 0(ゆっくり傾けるときは、場所だけが動く)
+const SPIN_WAKE = 2.5; // 止まっているとき、これより速く回したら、振ったとみなす(持ち直す・画面をのぞく動きでは始めない)
 const SIGN_TIME = 0.2; // 使い始めのこの秒数で、符号の決まりを見分ける
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -74,11 +78,14 @@ export function createSwing() {
     const k = speed > 0 ? strength / speed : 0;
 
     const lean = Math.asin(limit(up[2])); // 立てて持つ = 0, 画面を上にして寝かせる = 90 度
-    still = strength > 0 ? 0 : still + dt;
+    const turning = rate && [rate.alpha, rate.beta, rate.gamma].every(Number.isFinite),
+      pace = turning ? (Math.hypot(rate.alpha, rate.beta, rate.gamma) * Math.PI) / 180 : 0;
+    still = strength > 0 || pace > SPIN_WAKE ? 0 : still + dt;
     const awake = still < GLOW;
     neutral ??= lean;
     if (!awake) neutral += (lean - neutral) * (1 - Math.exp(-dt / 0.3)); // 振っていない間に、その人の持ち方を覚える
-    if (rate && [rate.alpha, rate.beta, rate.gamma].every(Number.isFinite)) {
+    let spin = [0, 0, 0];
+    if (turning) {
       const ways = READINGS.map((way) => way(rate).map((n) => (n * Math.PI) / 180));
       if (upBefore) {
         const change = up.map((n, i) => (n - upBefore[i]) / dt);
@@ -87,11 +94,14 @@ export function createSwing() {
       const w = ways[miss.indexOf(Math.min(...miss))];
       // 右ひねり = 奥へ向かう軸と、下へ向かう軸のまわりの、右回り
       turned = Math.max(-TWIST, Math.min(TWIST, (turned - (dot(w, near) + dot(w, up)) * dt))) * Math.exp(-dt / UNTWIST);
+      const much = Math.min(1, Math.max(0, (pace - SPIN_QUIET) / (SPIN_FULL - SPIN_QUIET)));
+      if (awake && much > 0) spin = [near, right, up].map((axis) => limit((-dot(w, axis) / pace) * much));
     }
     upBefore = up;
     return {
       strength, x: v[0] * k, y: v[1] * k, z: v[2] * k,
-      roll: limit(-Math.asin(limit(up[0])) / ROLL), pitch: limit((lean - neutral) / PITCH), twist: limit(turned / TWIST), awake
+      roll: limit(-Math.asin(limit(up[0])) / ROLL), pitch: limit((lean - neutral) / PITCH), twist: limit(turned / TWIST),
+      rollSpeed: spin[0], pitchSpeed: spin[1], twistSpeed: spin[2], awake
     };
   }
   return { step, sign: () => sign };

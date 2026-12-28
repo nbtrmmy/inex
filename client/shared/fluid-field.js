@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js';
 import { FLOOR_Y } from './floor.js';
+import { toneTex } from './tones.js';
 
 // 背景の流体: GPU(GPUComputationRenderer / FBO)で 15 万粒を動かす。
 //  - 粒の位置と速度はテクスチャに入っていて、フラグメントシェーダーが毎フレーム更新する
 //  - 流れは 3D カールノイズ(ノイズの回転): 粒は重ならずに渦を巻き、流体のように見える
-//  - 彗星の頭が近くを通ると、粒は引きずられ、押しのけられ、ライムに光る(みんなの頭で全員が同じ流体をかき混ぜる)
+//  - 彗星の頭が近くを通ると、粒は引きずられ、押しのけられ、その人の色に光る(みんなの頭で全員が同じ流体をかき混ぜる)
 //  - 声が大きいほど流れが速く、細かく乱れる。シェイクで粒がはじけ飛ぶ
 // 描いた跡(煙)や彗星とは独立した「みんなで共有する空気」。スマホでは使わない(画面だけの表現)
 
@@ -21,7 +22,7 @@ const HEAD_PUSH = 0.55; // 頭から外へ押される強さ
 const ENERGY_DECAY = 1.0; // 触れて光った粒が元に戻る速さ(小さいほど長く光る)
 const BASE_LIGHT = 0.08; // 何もないときの粒の明るさ(15 万粒が加算されるので、ごく暗く)
 const FLOW_LIGHT = 0.015; // 速く流れている粒ほど明るくなる量
-const LIME_GLOW = 1.3; // 触れた粒のライムの強さ
+const TONE_GLOW = 1.3; // 触れた粒の、その人の色の強さ
 const POINT_PX = 0.7; // 粒の大きさ(px)
 const LIFE = [4, 9]; // 粒の寿命(秒)。尽きたら別の場所に湧き直して、密度をならす
 const WORLD_H = 10;
@@ -100,6 +101,7 @@ const VELOCITY = /* glsl */ `
   uniform float uDt, uTime, uVoice, uShake;
   uniform int uHeadCount;
   uniform vec4 uHead[${MAX_HEADS}]; // x, y, 速度 x, 速度 y
+  uniform float uTone[${MAX_HEADS}]; // その頭の色の番号
   const float CURL_FREQ = ${CURL_FREQ.toFixed(3)}, CURL_SPEED = ${CURL_SPEED.toFixed(3)}, CURL_DRIFT = ${CURL_DRIFT.toFixed(3)};
   const float VOICE_TURB = ${VOICE_TURB.toFixed(3)}, ENERGY_DECAY = ${ENERGY_DECAY.toFixed(3)};
   const float R_LO = ${HEAD_R[0].toFixed(3)}, R_HI = ${HEAD_R[1].toFixed(3)}, PULL = ${HEAD_PULL.toFixed(3)}, PUSH = ${HEAD_PUSH.toFixed(3)};
@@ -119,22 +121,25 @@ const VELOCITY = /* glsl */ `
     vel.xyz += (target - vel.xyz) * min(1.0, uDt * 2.0);
 
     // 彗星の頭: 近くの粒は頭の動きに引きずられ、外へ押され、光る
-    float energy = vel.w * exp(-ENERGY_DECAY * uDt);
+    // vel.w = 色の番号(整数の部分)+ 光の強さ(小数の部分)
+    float tone = floor(vel.w), energy = fract(vel.w) * exp(-ENERGY_DECAY * uDt);
+    // 押された粒は、円く固まって、衝撃波のように漂う。粒ごとに少しだけばらして、硬い輪郭(球のふち)には見えないようにする
+    float own = 0.8 + 0.4 * hash12(uv * 67.9), wide = 0.94 + 0.12 * hash12(uv * 29.3);
     for (int i = 0; i < ${MAX_HEADS}; i++) {
       if (i >= uHeadCount) break;
       vec4 h = uHead[i];
       float sp = length(h.zw);
       float k = clamp(sp / 30.0, 0.0, 1.0);
-      float R = mix(R_LO, R_HI, k);
+      float R = mix(R_LO, R_HI, k) * wide;
       vec2 d = pos.xy - h.xy;
       float d2 = dot(d, d);
       if (d2 > R * R) continue;
       float dist = sqrt(d2) + 1e-4;
       float f = 1.0 - dist / R;
       f *= f;
-      vel.xy += (h.zw * 0.6 - vel.xy) * min(1.0, uDt * PULL) * f;
-      vel.xy += (d / dist) * (0.8 + sp) * f * uDt * PUSH * 4.0;
-      energy = max(energy, f);
+      vel.xy += (h.zw * 0.6 - vel.xy) * min(1.0, uDt * PULL * own) * f;
+      vel.xy += (d / dist) * (0.8 + sp) * f * uDt * PUSH * 4.0 * own;
+      if (f > energy) { energy = f; tone = uTone[i]; }
     }
 
     // シェイク: 粒がはじけて、ちらちらライムに光る
@@ -144,7 +149,7 @@ const VELOCITY = /* glsl */ `
       vel.xy += r * s * 30.0 * uDt;
       energy = max(energy, step(0.94, hash12(uv * 13.1 + floor(uTime * 12.0))) * min(0.5, s * 0.3));
     }
-    gl_FragColor = vec4(vel.xyz, energy);
+    gl_FragColor = vec4(vel.xyz, tone + min(energy, 0.998));
   }
 `;
 
@@ -173,9 +178,10 @@ const POSITION = /* glsl */ `
 
 const RENDER_VERT = /* glsl */ `
   attribute vec2 reference;
-  uniform sampler2D tPos, tVel;
+  uniform sampler2D tPos, tVel, uTones;
   uniform float uPx, uTime, uIdle;
   varying float vLight, vEnergy;
+  varying vec3 vTone;
   float hashr(vec2 p){
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
@@ -184,6 +190,8 @@ const RENDER_VERT = /* glsl */ `
   void main(){
     vec4 p = texture2D(tPos, reference);
     vec4 v = texture2D(tVel, reference);
+    vTone = texelFetch(uTones, ivec2(int(v.w), 0), 0).rgb;
+    v.w = fract(v.w);
     // 手前(z が大きい・画面の下)ほど大きく明るい。奥は小さく暗い
     float nearZ = 0.5 + 0.5 * p.z;
     float nearY = clamp(0.5 - p.y / ${WORLD_H.toFixed(1)}, 0.0, 1.0);
@@ -211,17 +219,17 @@ const RENDER_VERT = /* glsl */ `
 `;
 const RENDER_FRAG = /* glsl */ `
   uniform sampler2D map;
-  uniform vec3 uLime;
   varying float vLight, vEnergy;
+  varying vec3 vTone;
   void main(){
     float a = texture2D(map, gl_PointCoord).a;
-    vec3 col = vec3(vLight) + uLime * vEnergy * ${LIME_GLOW.toFixed(2)};
+    vec3 col = vec3(vLight) + vTone * vEnergy * ${TONE_GLOW.toFixed(2)};
     gl_FragColor = vec4(col, a);
     #include <colorspace_fragment>
   }
 `;
 
-export function createFluidField({ renderer, PR = 1, dotTex, LIME, worldW = WORLD_H, idle = 1 }) {
+export function createFluidField({ renderer, PR = 1, dotTex, worldW = WORLD_H, idle = 1 }) {
   const none = { points: new THREE.Object3D(), update() {}, reset() {} };
   let gpu, posVar, velVar, posInit, velInit;
   try {
@@ -245,6 +253,7 @@ export function createFluidField({ renderer, PR = 1, dotTex, LIME, worldW = WORL
       uShake: { value: 0 },
       uHeadCount: { value: 0 },
       uHead: { value: Array.from({ length: MAX_HEADS }, () => new THREE.Vector4()) },
+      uTone: { value: new Float32Array(MAX_HEADS) },
     });
     const err = gpu.init();
     if (err) throw new Error(err);
@@ -268,7 +277,7 @@ export function createFluidField({ renderer, PR = 1, dotTex, LIME, worldW = WORL
       tPos: { value: null },
       tVel: { value: null },
       map: { value: dotTex },
-      uLime: { value: new THREE.Vector3(LIME.r, LIME.g, LIME.b) },
+      uTones: { value: toneTex },
       uPx: { value: POINT_PX * PR },
       uTime: { value: 0 },
       uIdle: { value: idle }, // 0 = 球が触れて光った粒だけを見せる(振りの大地があるとき。画面を埋める粒が二重にならないように)
@@ -301,7 +310,10 @@ export function createFluidField({ renderer, PR = 1, dotTex, LIME, worldW = WORL
     vu.uVoice.value = voice;
     vu.uShake.value = shake;
     const count = Math.min(MAX_HEADS, heads.length);
-    for (let i = 0; i < count; i++) vu.uHead.value[i].set(heads[i].pos.x, heads[i].pos.y, heads[i].vel.x, heads[i].vel.y);
+    for (let i = 0; i < count; i++) {
+      vu.uHead.value[i].set(heads[i].pos.x, heads[i].pos.y, heads[i].vel.x, heads[i].vel.y);
+      vu.uTone.value[i] = heads[i].tone ?? 0;
+    }
     vu.uHeadCount.value = count;
     gpu.compute();
     mat.uniforms.tPos.value = gpu.getCurrentRenderTarget(posVar).texture;

@@ -95,11 +95,12 @@ function showSwing(swing) {
   let best = { strength: 0, x: 0, y: 0, z: 0 }, at = 0, drawn = 0;
   // 少し前までの、いちばん強かった振りを、読めるように残す
   return (hand, now) => {
-    if (hand.strength >= best.strength || now - at >= 800) { best = hand; at = now; }
+    const size = h => Math.max(h.strength, Math.hypot(h.rollSpeed ?? 0, h.pitchSpeed ?? 0, h.twistSpeed ?? 0));
+    if (size(hand) >= size(best) || now - at >= 800) { best = hand; at = now; }
     if (now - drawn < 60) return; // 角度は、いまの値
     drawn = now;
     const say = (n, plus, minus) => `${n >= 0 ? plus : minus} ${Math.abs(n).toFixed(2)}`;
-    box.textContent = `振り   ${best.strength.toFixed(2)}\n${say(best.x, '右', '左')}\n${say(best.y, '上', '下')}\n${say(best.z, '手前', '奥')}\n傾き   ${say(hand.roll, '右', '左')}\n前後   ${say(hand.pitch, '奥', '手前')}\nひねり ${say(hand.twist, '右', '左')}\n符号 ${swing.sign() < 0 ? '逆(iPhone)' : '規格どおり'}`;
+    box.textContent = `振り   ${best.strength.toFixed(2)}\n${say(best.x, '右', '左')}\n${say(best.y, '上', '下')}\n${say(best.z, '手前', '奥')}\n傾き   ${say(hand.roll, '右', '左')}\n前後   ${say(hand.pitch, '奥', '手前')}\nひねり ${say(hand.twist, '右', '左')}\n回す速さ ${Math.hypot(best.rollSpeed ?? 0, best.pitchSpeed ?? 0, best.twistSpeed ?? 0).toFixed(2)}\n符号 ${swing.sign() < 0 ? '逆(iPhone)' : '規格どおり'}`;
   };
 }
 async function startMotion() {

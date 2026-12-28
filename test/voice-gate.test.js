@@ -43,7 +43,7 @@ const ignored = {
   'low thuds': mixed(room, t => 0.25 * Math.sin(2 * Math.PI * 90 * (t % 0.5)) * Math.exp(-(t % 0.5) / 0.015)),
   'claps': mixed(room, bursts(0.6, 0.04, -12)),
   'typing': mixed(room, bursts(0.13, 0.008, -20)),
-  'someone talking far away': mixed(room, voice(t => 160 + 30 * Math.sin(t * 5), t => (t % 0.5 < 0.35 ? -42 : -90))),
+  'someone talking far away': mixed(room, voice(t => 160 + 30 * Math.sin(t * 5), t => (t % 0.5 < 0.35 ? -50 : -90))),
   'breath and hiss': mixed(room, bursts(1.5, 0.5, -20)),
 };
 for (const [name, sound] of Object.entries(ignored)) {
@@ -51,7 +51,7 @@ for (const [name, sound] of Object.entries(ignored)) {
 }
 
 const from = (t0, db) => t => (t >= t0 ? db : -100);
-for (const [name, f, db] of [['a low voice', 105, -26], ['a high voice', 420, -26], ['a soft voice', 180, -33], ['a loud voice', 200, -12]]) {
+for (const [name, f, db] of [['a low voice', 105, -26], ['a high voice', 420, -26], ['a soft voice', 180, -33], ['a voice from arm\'s length', 180, -41], ['a loud voice', 200, -12]]) {
   test(`${name} starts quickly, once, and stops quickly`, () => {
     const { starts, stops } = listen(mixed(room, voice(f, t => (t >= 1 && t < 3 ? db : -100))), 4);
     assert.equal(starts.length, 1);
@@ -70,6 +70,11 @@ test('a held note is not mistaken for background noise', () => {
   const { starts, stops } = listen(mixed(room, voice(220, from(1, -27))), 13);
   assert.equal(starts.length, 1);
   assert.deepEqual(stops, []);
+});
+test('a voice in a noisy room still ends', () => {
+  const { starts, stops } = listen(mixed(noise(-42), voice(200, t => (t >= 5 && t < 7 ? -30 : -100))), 8);
+  assert.equal(starts.length, 1);
+  assert.ok(stops.length === 1 && stops[0] - 7000 < 220, `stopped at ${stops}`);
 });
 test('a voice is heard over steady noise', () => {
   assert.equal(listen(mixed(noise(-45), voice(200, from(3, -22))), 5).starts.length, 1);
