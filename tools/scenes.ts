@@ -1,6 +1,7 @@
 // 確認用の場面。スクリーン(/display?demo=1)のページの中で動く。サーバーは通らない
 //   1 人が描く: slow fast corner loop rest(止まる) release(止まってから離す) drop(下へ放つ) up(上へ放つ) back(自分の煙を通る)
 //   大勢      : drawN voiceN shakeN(N = 人数) mixN(4 割が描き、3 割が話し、3 割が振る) allN(全員が全部。最悪の場合)。idle = 誰もいない
+//   山を動かす: tilt(速く) lean(ゆっくり)。はじめに 1 回振ってから、スマホを左右に傾ける
 export function playScene(scene: string) {
   const { sin, cos, min, max, abs, floor } = Math,
     { inex } = globalThis;
@@ -35,6 +36,14 @@ export function playScene(scene: string) {
     return;
   }
   if (scene === 'idle') return;
+  if (scene === 'tilt' || scene === 'lean') {
+    setInterval(() => {
+      const t = clock(),
+        q = t % 2.4 < 0.16 ? sin((t % 2.4) * 19.6) * 0.3 : 0; // 山が沈まないように、ときどき軽く振る
+      inex.hearShake('p0', 0.6, { strength: q, x: q, y: 0, z: 0, roll: sin(t * (scene === 'tilt' ? 5 : 1)), pitch: 0, twist: 0 });
+    }, 24);
+    return;
+  }
 
   const corners = [[0.3, 0.3], [0.7, 0.3], [0.7, 0.65], [0.3, 0.65], [0.3, 0.3]];
   const paths: Record<string, (t: number) => number[]> = {

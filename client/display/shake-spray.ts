@@ -177,23 +177,31 @@ export function createSpray({ uniforms, ground, deep, runs }: { uniforms: Record
   }
   const lag = () => mix(FOLLOW[0], FOLLOW[1], Math.pow(Math.random(), TRAIL));
   const whole = (n: number) => Math.floor(n + Math.random());
+  // どちらも、出した粒の数を返す(音の多さになる)
   // 噴き出し J から、1 コマぶんの粒を出す。a = 向き(0 = 右, π/2 = 奥), front(向き) = その向きの、波の先端の場所 { x, v, h }
   function emit(J: Jet, { front, a, power, twist, amount, dt, kind, since, scale, tone }: Emit) {
     const pace = paceAt(since, runs[kind]);
+    let thrown = 0;
     for (let k = whole((AMOUNT / 14) * J.share * Math.pow(power, 1.3) * amount * Math.min(1, dt / J.time)); k > 0; k--) {
       const spot = a + gauss() * J.wide, // 点からではなく、先端の弧に沿って出る
         from = front(spot);
       if (!from) continue;
+      thrown++;
       add(from, spot + gauss() * 0.15, { speed: pace * mix(...LAUNCH, Math.random() * Math.random()) * J.push, rise: RISE[0] + Math.abs(gauss()) * RISE[1] * J.lift, since, follow: lag(), kind, scale, tone, twist, late: Math.random() * dt }); // late: 1 コマの間に、ばらばらに出る(縞にならないように)
     }
+    return thrown;
   }
   // 山のふもとから、あらゆる向きへ飛び出す。grown = 盛り上がった高さ
   function pour(grown: number, { front, power, scale, tone }: { front: Front; power: number; scale: number; tone: number }) {
+    let thrown = 0;
     for (let k = whole(HILL * grown); k > 0; k--) {
       const way = Math.random() * Math.PI * 2,
         from = front(way);
-      if (from) add(from, way + gauss() * 0.2, { speed: (5 + 13 * Math.random() * Math.random()) * mix(0.4, 1, power), rise: 0.3 + 0.5 * Math.random(), since: 0.1 + 0.25 * Math.random(), follow: lag() * HILL_FOLLOW, kind: 0, scale, tone });
+      if (!from) continue;
+      thrown++;
+      add(from, way + gauss() * 0.2, { speed: (5 + 13 * Math.random() * Math.random()) * mix(0.4, 1, power), rise: 0.3 + 0.5 * Math.random(), since: 0.1 + 0.25 * Math.random(), follow: lag() * HILL_FOLLOW, kind: 0, scale, tone });
     }
+    return thrown;
   }
   function update(dt: number) {
     if (!points.visible) return;
