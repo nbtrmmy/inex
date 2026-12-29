@@ -25,6 +25,8 @@ type Turn = { alpha: number; beta: number; gamma: number };
 type Axes = { x: number | null; y: number | null; z: number | null };
 export interface Hand extends Required<Shake> {
   awake: boolean; // 振っているか、手を止めて間もない
+  // ここから下は、手元の画面だけで使う(送らない)
+  pose: Vec[]; // スマホの向き。スマホの上の点との内積が、持っている人から見た右・上・手前になる。いつもの持ち方で、正面を向く
 }
 
 const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -51,6 +53,7 @@ export function createSwing() {
     still = Infinity, // 最後に振ってからの秒数
     neutral: number | null = null, // 振り始めの、前後の傾き
     turned = 0, // ひねった角度
+    yaw = 0, // そのうち、まっすぐ上を向いた軸のまわりの分(残りは、重力の向きから分かる)
     upBefore: Vec | null = null;
   const miss = READINGS.map(() => 0); // 読み方ごとの、重力の動きとのずれ
 
@@ -107,14 +110,19 @@ export function createSwing() {
       const w = ways[miss.indexOf(Math.min(...miss))];
       // 右ひねり = 奥へ向かう軸と、下へ向かう軸のまわりの、右回り
       turned = Math.max(-TWIST, Math.min(TWIST, (turned - (dot(w, near) + dot(w, up)) * dt))) * Math.exp(-dt / UNTWIST);
+      yaw = (yaw - dot(w, up) * dt) * Math.exp(-dt / UNTWIST);
       const much = Math.min(1, Math.max(0, (pace - SPIN_QUIET) / (SPIN_FULL - SPIN_QUIET)));
       if (awake && much > 0) spin = [near, right, up].map((axis) => limit((-dot(w, axis) / pace) * much));
     }
     upBefore = up;
+    // 横のひねりを足してから、いつもの持ち方の傾きを引く
+    const mix = (p: Vec, m: number, q: Vec, n: number) => p.map((k, i) => k * m + q[i] * n),
+      toward = mix(right, Math.sin(yaw), near, Math.cos(yaw)),
+      pose = [mix(right, Math.cos(yaw), near, -Math.sin(yaw)), mix(up, Math.cos(neutral), toward, -Math.sin(neutral)), mix(up, Math.sin(neutral), toward, Math.cos(neutral))];
     return {
       strength, x: v[0] * k, y: v[1] * k, z: v[2] * k,
       roll: limit(-Math.asin(limit(up[0])) / ROLL), pitch: limit((lean - neutral) / PITCH), twist: limit(turned / TWIST),
-      rollSpeed: spin[0], pitchSpeed: spin[1], twistSpeed: spin[2], awake
+      rollSpeed: spin[0], pitchSpeed: spin[1], twistSpeed: spin[2], awake, pose
     };
   }
   return { step, sign: () => sign };

@@ -54,11 +54,12 @@ const TONGUE = 1.05; // 先端の高低差。大きいほど、舌のように�
 const VARY = 0.45; // 乱れの強さと細かさが、波ごとに違う幅
 const TONGUES = 1.8; // 舌の細かさ(大きいほど、細かく分かれる)
 const RAGGED = 0.3; // 先端の細かいギザギザ(地面の起伏に引っかかる幅)
-const RIDGE_LIGHT = 5; // 山の尾根の光。描いた線や声の縁と並んでも、負けないように
-const WAVE_LIGHT = 2.3; // 走る波の、先端の光
-const CREST_LIGHT = 1.6; // 波頭そのものの明るさ(影の側へ飛んでも見えるように)
+const RIDGE_LIGHT = 2.6; // 山の尾根の光。描いた線や声の縁と並んでも、負けないように
+const WAVE_LIGHT = 1.5; // 走る波の、先端の光
+const CREST_LIGHT = 1.1; // 波頭そのものの明るさ(影の側へ飛んでも見えるように)
 const REST = 0.12; // 誰も振っていないときの、粒の明るさ
-const GAIN = 6; // 隆起した所の明るさ
+const GAIN = 3.8; // 隆起した所の明るさ
+const GLOW_MAX = 1.15; // 1 粒の明るさの上限。1 を超えた分だけ、にじんで光る。大きいと、振りの光だけが目立ちすぎる
 const HUSH = 1.5; // 描いている先端のまわりで、大地が沈む半径(描いた粒に場所をゆずる)
 const HUSH_DARK = 0.45; // そのとき暗くなる割合。大きいと、暗い円が追いかけてくるように見える
 const HUSH_ROUGH = 0.6; // その縁の乱れ(0 = きれいな円)
@@ -201,7 +202,7 @@ const FRAG = /* glsl */ `
     float d = length(gl_PointCoord - 0.5) * 2.0;
     float a = vA * (1.0 - smoothstep(0.6, 1.0, d));
     if (a < 0.003) discard;
-    vec3 lit = min(vTone * a, 1.6); // 1 を超えた所は、にじんで光る
+    vec3 lit = min(vTone * a, ${f(GLOW_MAX)}); // 1 を超えた所は、にじんで光る
     gl_FragColor = vec4(lit, min(1.0, max(lit.r, max(lit.g, lit.b)))); // 粒が重なっても、1 粒の明るさより上へは行かない(白くつぶれない)
     #include <colorspace_fragment>
   }

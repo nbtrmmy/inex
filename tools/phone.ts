@@ -84,6 +84,7 @@ const status = () => phone.run(() => document.getElementById('status')!.textCont
 
 await openScreen();
 await phone.open(`${home}/input`);
+check('つながっていれば、何も書かれない', (await status()) === '', await status());
 await phone.send('Runtime.evaluate', { userGesture: true, expression: `document.getElementById('start').click()` });
 await sleep(500);
 const first = await me();
@@ -117,7 +118,7 @@ await touch('touchEnd');
 
 server!.kill();
 await sleep(1500);
-check('切れたことが分かる', (await status())!.includes('再接続中'), await status());
+check('切れたことが分かる', (await status())!.includes('Connecting'), await status());
 await startServer();
 await sleep(6500);
 const again = await me();

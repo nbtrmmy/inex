@@ -17,6 +17,7 @@ export interface Voice {
   clarity?: number;
   brightness?: number;
   wave?: number[];
+  side?: 1 | -1; // 声が入ってくる側。1 = 左から, -1 = 右から。手元の画面とスクリーンで、同じ側にする
 }
 
 // 手の速度(右・上・手前が +)と、スマホの角度、角度の変わる速さ。strength 0 で角度もない = 振り終わった
@@ -84,6 +85,10 @@ function readVoice(v: any): Voice | undefined {
     if (missing(v[key])) continue;
     if (!between(v[key], 0, 1)) return undefined;
     out[key] = v[key];
+  }
+  if (!missing(v.side)) {
+    if (v.side !== 1 && v.side !== -1) return undefined;
+    out.side = v.side;
   }
   if (missing(v.wave)) return out;
   if (!Array.isArray(v.wave) || v.wave.length !== WAVE_N || !v.wave.every((n: unknown) => between(n, -1, 1))) return undefined;

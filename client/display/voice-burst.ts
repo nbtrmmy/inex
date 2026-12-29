@@ -425,6 +425,7 @@ interface Singer {
   clarity: number;
   sharp: number;
   wave: number[] | null;
+  side: 1 | -1 | null; // スマホが決めた、入ってくる側
   stream: Stream | null;
   tone: number;
 }
@@ -489,7 +490,7 @@ function newStream(v: Singer, row: number, lean: number, pitch: number, loud: nu
     step: -1, // 書き終えた目盛り
     slim: null as number | null,
     flow: Math.random(), // 縁の粒が、逆向きに流れた量
-    side: Math.abs(lean) < 0.3 ? either() : lean > 0 ? -1 : 1, // 1 = 左から, -1 = 右から
+    side: v.side ?? (Math.abs(lean) < 0.3 ? either() : lean > 0 ? -1 : 1), // 1 = 左から, -1 = 右から。スマホが決めていれば、手元の線と同じ側
     y: between(-1, 1),
     tilt: either() * between(0.2, 0.8),
     curl: either() * between(0.1, 0.35),
@@ -560,7 +561,7 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
       if (!(d.volume > 0)) return;
       const raw = d.pitch ?? 0.5;
       // いつもの高さは、まだ分からない。話し声の真ん中との間から始める(最初の一声から、高い・低いが分かる)
-      v = { on: false, quiet: 0, usual: mix(raw, (SPEECH[0] + SPEECH[1]) / 2, 0.5), known: 0, raw, odd: null, oddAge: 0, volume: 0, db: 0, usualDb: mix(toDb(d.volume), (LOUD_RANGE[0] + LOUD_RANGE[1]) / 2, 0.5), clarity: 0.8, sharp: 0.4, wave: null, stream: null, tone: 0 };
+      v = { on: false, quiet: 0, usual: mix(raw, (SPEECH[0] + SPEECH[1]) / 2, 0.5), known: 0, raw, odd: null, oddAge: 0, volume: 0, db: 0, usualDb: mix(toDb(d.volume), (LOUD_RANGE[0] + LOUD_RANGE[1]) / 2, 0.5), clarity: 0.8, sharp: 0.4, wave: null, side: null, stream: null, tone: 0 };
       singers.set(sourceId, v);
     }
     if (!(d.volume > 0)) {
@@ -583,6 +584,7 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
     v.clarity = d.clarity ?? v.clarity;
     v.sharp = d.brightness ?? v.sharp;
     v.wave = d.wave ?? v.wave;
+    v.side = d.side ?? v.side;
     if (!v.stream) v.stream = begin(v);
   }
   // 端末が抜けたら、声が止まったのと同じ

@@ -5,7 +5,7 @@ import { createOutbox } from './outbox.ts';
 import { createPad } from './pad.ts';
 import { createVoiceGate, type GateState } from './voice-analysis.ts';
 
-// スマホはコントローラー。表現はスクリーンにだけ出し、手元には最小限の反応(波紋・自分の色・振動)だけ返す。
+// スマホはコントローラー。表現はスクリーンにだけ出し、手元には測ったままの信号を、白黒の線で映す(pad.ts)。
 const pad = createPad();
 const element = (id: string) => document.getElementById(id)!;
 // 自分の番号と色を、このタブが開いている間は覚えておく。電波が切れても、サーバーが再起動しても、同じ人・同じ色のまま戻れる
@@ -18,39 +18,45 @@ const socket: Socket<ServerToClient, PhoneToServer> = io({ auth: (give) => give(
 const status = element('status');
 const notes = new Set<string>();
 let started = false, full = false;
+// ふだんは何も書かない。困ったときだけ、理由を出す
 function updateStatus() {
-  if (full) { status.textContent = 'いまは満員です。少し待ってから再読み込みしてください'; return; }
-  status.textContent = [socket.connected ? 'スクリーンを見ながら描いてみよう' : '再接続中…', ...notes].join(' · ');
+  pad.connected(socket.connected && !full);
+  if (full) status.textContent = 'Full';
+  else status.textContent = [...(socket.connected ? [] : ['Connecting']), ...notes].join(' · ');
 }
+setTimeout(updateStatus, 1000); // すぐにつながれば、「Connecting」は出ない
 // 同時参加の上限に達しているとき、サーバーが接続を断る(自動では再接続しない)
-socket.on('full', () => { full = true; updateStatus(); });
-socket.on('connect', updateStatus);
+socket.on('full', () => { full = true; element('start').classList.add('hidden'); updateStatus(); });
 socket.on('disconnect', updateStatus);
 // サーバーが割り当てた自分の色。スクリーン上の自分の筆先も同じ色で光る
 socket.on('assigned', ({ hue }) => {
   me.hue = hue;
   sessionStorage.setItem('me', JSON.stringify(me));
-  const color = pad.setColor(hue);
-  document.documentElement.style.setProperty('--me', color);
+  updateStatus();
 });
 
 // 手元の反応は、通信を待たない。ほかの人の入力は受け取らない
 const outbox = createOutbox((input) => socket.connected && !!socket.emit('input', input));
 const round = (n: number) => Math.round(n * 1e4) / 1e4;
 let talking = false;
+// 声が入ってくる側(1 = 左, -1 = 右)。手元の線も、スクリーンの波も、同じ側から入る。声がしばらく途切れるたびに、反対側へ移る
+const NEXT_VOICE = 1500; // これより長く途切れたら、次は反対側から(ms)。前の声が流れきって、手元の線がまっすぐに戻ってから(pad.ts の TRAVEL より長く)
+let side: 1 | -1 = Math.random() < 0.5 ? 1 : -1, stopped = Infinity;
+let heard: Voice | null = null; // いま送っている声
 function sendVoice(voice: Voice) {
-  pad.voice(voice.volume);
+  if (voice.volume > 0) voice.side = side;
   outbox.add({ voice }, talking !== voice.volume > 0); // 声の始まりと終わりは、すぐ送る
+  if (talking && !voice.volume) stopped = performance.now();
   talking = voice.volume > 0;
+  heard = talking ? voice : null;
 }
 function sendShake(shake: Shake) {
-  pad.shake(shake.strength);
   outbox.add({ shake: Object.fromEntries(Object.entries(shake).map(([key, n]) => [key, round(n)])) as unknown as Shake });
 }
-function sendDraw(draw: Draw) {
-  if (draw.type === 'clear') pad.clear();
-  else pad.touch(draw.x, draw.y, draw.type === 'start');
-  outbox.add({ draw: [draw.type === 'clear' ? draw : { ...draw, x: round(draw.x), y: round(draw.y) }] }, draw.type !== 'move');
+function sendDraw(draw: Exclude<Draw, { type: 'clear' }>) {
+  if (draw.type === 'end') pad.release();
+  else pad.touch(draw.x, draw.y);
+  outbox.add({ draw: [{ ...draw, x: round(draw.x), y: round(draw.y) }] }, draw.type !== 'move');
 }
 
 let stream: MediaStream | undefined, audioContext: AudioContext | undefined, micFrame = 0;
@@ -83,6 +89,8 @@ async function startMicrophone() {
     function tick(now: number) {
       const voice = gate.step(now, readSamples, readSpectrum, context.sampleRate); // 声でない間は、何も返らない
       if (voice) sendVoice(voice);
+      if (!talking && performance.now() - stopped > NEXT_VOICE) { side = side === 1 ? -1 : 1; stopped = Infinity; }
+      pad.wave(readSamples(), heard, side, context.sampleRate);
       meter?.(gate.state, now);
       micFrame = requestAnimationFrame(tick);
     }
@@ -90,12 +98,13 @@ async function startMicrophone() {
     mic.getAudioTracks()[0].addEventListener('ended', () => {
       cancelAnimationFrame(micFrame);
       sendVoice({ volume: 0 });
-      notes.add('マイクが停止しました。再読み込みで再開'); updateStatus();
+      pad.wave(null, null, side);
+      notes.add('Mic off'); updateStatus();
     });
   } catch {
     stream?.getTracks().forEach(track => track.stop());
     await audioContext?.close().catch(() => {});
-    notes.add('マイクを使うにはブラウザで許可して再読み込み');
+    notes.add('Mic off');
   }
   updateStatus();
 }
@@ -132,7 +141,7 @@ function showSwing(swing: ReturnType<typeof createSwing>) {
 async function startMotion() {
   try {
     if (typeof DeviceMotionEvent === 'undefined') {
-      notes.add('この端末は振る操作に非対応'); return;
+      notes.add('Motion off'); return;
     }
     const { requestPermission } = DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> }; // iPhone だけにある
     if (requestPermission) {
@@ -157,29 +166,36 @@ async function startMotion() {
       const hand = swing.step(event.acceleration, event.accelerationIncludingGravity, dt, event.rotationRate);
       if (!hand) return;
       meter?.(hand, now);
+      pad.move(hand);
       // 振っていないときは送らない。手を止めても、スクリーンに光が残っている間は、角度を送り続ける
       if (!hand.awake) { stop(); return; }
       // 振り始めはすぐ送り、続いている間は、間隔ごとに、いまの向き・強さ・角度を送る
       if (now - last < SEND_MS) return;
       last = now;
       moving = true;
-      const { awake, ...data } = hand;
+      const { awake, pose, ...data } = hand;
       sendShake(data);
     });
   } catch {
-    notes.add('振る操作を使うには動きへのアクセスを許可して再読み込み');
+    notes.add('Motion off');
   } finally { updateStatus(); }
 }
+// 声や振りだけのときは画面に触れないので、放っておくとスマホが眠ってしまう。使っている間は起こしておく(非対応の端末では何もしない)
+async function stayAwake() {
+  try { await navigator.wakeLock?.request('screen'); } catch { /* 省電力モードなどで断られても、使うことはできる */ }
+}
+document.addEventListener('visibilitychange', () => { if (started && !document.hidden) stayAwake(); }); // 画面を離れると解かれるので、戻ったら頼み直す
 element('start').addEventListener('click', () => {
   if (started) return;
   started = true;
-  element('welcome').classList.add('hidden');
+  stayAwake();
+  element('start').classList.add('hidden');
   // Start all three from the same tap; no mode selection is needed afterward.
   if (window.isSecureContext) {
     startMotion();
     startMicrophone();
   } else {
-    notes.add('マイク・振る操作にはHTTPS接続が必要です');
+    notes.add('HTTPS required');
   }
   updateStatus();
 });
@@ -231,11 +247,6 @@ for (const event of ['pointerup', 'pointercancel', 'lostpointercapture'] as cons
 for (const event of ['pointerup', 'pointercancel'] as const) window.addEventListener(event, end);
 window.addEventListener('blur', release);
 document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
-element('clear').addEventListener('click', () => {
-  if (pointerId !== null && canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
-  pointerId = null;
-  sendDraw({ type: 'clear' });
-});
 window.addEventListener('pagehide', () => {
   cancelAnimationFrame(micFrame);
   stream?.getTracks().forEach(track => track.stop());
