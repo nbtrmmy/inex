@@ -5,7 +5,7 @@ import type { Floor } from './floor.ts';
 import { createHead, crowdHeads, type Head } from './head.ts';
 import { options } from './options.ts';
 import type { Smoke, SmokeOwner } from './smoke.ts';
-import type { Sound } from './sound.ts';
+import type { Head as Drawing, Sound } from './sound.ts';
 import type { Stage } from './stage.ts';
 import { LIME, glowOf, toneOf } from './tones.ts';
 import { DRAW_Z, FLOOR_Y, WORLD_H, clamp01, lightAt, sizeAt, smooth } from './world.ts';
@@ -107,6 +107,9 @@ const PUSH_R = 2.6; // 煙を割る範囲(玉の半径に対する倍率)
 const STRIKE_ACC = 0.45; // この加速(0..1)以上ではじいたとき、衝撃を出す
 const STRIKE_MIN_SPEED = 9; // 衝撃が出る最低の速さ
 const STRIKE_GAP = 320; // 衝撃の最短の間隔(ms)
+const TURN_FULL = 14; // この速さ(ラジアン/秒)で曲がったら、音のうねりが最大
+const FLICK_FROM = 0.22; // この速さ(FAST = 1)以上で離したら、放った音を鳴らす
+const TOUCH = 0.35; // 指を置いた瞬間の音の強さ(はじいたとき = 1)
 const STRIKE_N = 260; // 衝撃で出る粒の数(最大)
 const DWELL_SPEED = 3; // この速さ(ワールド単位/秒)より遅ければ「止まっている」
 const DWELL_RATE = 420; // 止まっている間、まわりに置く粒の数(1 秒あたり、最大)
@@ -171,6 +174,8 @@ interface Stroke extends SmokeOwner {
   lastHit: number;
   lastBurst: number;
   speed: number;
+  heard: Drawing; // 音に伝えること
+  way: number; // 前のコマの、進む向き(ラジアン)
   prevSp: number;
   size: number; // 奥行きによる大きさの倍率
   b: number; // いまの線の明るさ(速さで変わる)
@@ -407,6 +412,8 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
       lastHit: 0,
       lastBurst: 0,
       speed: 0,
+      way: 0,
+      heard: { fast: 0, x: 0, y: 0.5, turn: 0 },
       prevSp: 0,
       size: 1,
       b: 1,
@@ -438,6 +445,7 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     const vy = s.mv.y,
       sp = Math.hypot(s.mv.x, s.mv.y);
     s.endFast = clamp01(sp / FAST); // 速く離すほど、鋭い払いで終わる
+    if (s.endFast > FLICK_FROM) sound.flick(...heardAt(s), s.mv.x / sp, s.endFast);
     if (Math.abs(vy) > FLING && Math.abs(vy) > 0.55 * sp) {
       if (vy < 0) s.mode = 'fall';
       else {
@@ -890,6 +898,8 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
       );
     }
   }
+  // 音の場所: [高さ 0..1, 左右 -1..1]
+  const heardAt = (s: Stroke) => [s.pos.y / WORLD_H + 0.5, s.pos.x / (stage.worldW / 2)] as const;
   // ギュイン: はじいた瞬間、後ろへ開く円錐状に粒が噴き出し、背景の流体とまわりの煙が左右へ割れ、画面がわずかに揺れる
   function strike(s: Stroke, acc: number) {
     const sp = s.speed || 1,
@@ -917,7 +927,7 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     bursts.push({ x: s.pos.x, y: s.pos.y, hx, hy, tone: s.tone, age: 0, s: 0.6 + 0.6 * acc });
     split(s, 3);
     stage.kick(0.7 * acc * crowdK()); // 画面がわずかに揺れる
-    sound.tick(s.pos.y / WORLD_H + 0.5);
+    sound.flick(...heardAt(s), hx, 0.35 + 0.65 * acc);
   }
   // 速い玉は、まわりの煙を左右へ割る。boost > 1 = はじいた瞬間
   function split(s: Stroke, boost = 1) {
@@ -983,8 +993,8 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
       stage.focusOn(s.pos.x, imp);
     }
     stage.kick(1.6 * imp * k); // 画面がどんと一度だけ揺れる
-    if (k >= 0.6) sound.thud(imp);
-    else sound.tick(0);
+    if (k >= 0.6) sound.thud(imp, heardAt(s)[1]);
+    else sound.tick(0, heardAt(s)[1]);
   }
   // 遅れて立ちのぼる煙を、時間に合わせて少しずつ出す
   function updatePlumes(now: number) {
@@ -1068,7 +1078,9 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     if (d.type === 'start' || !current) {
       // 描いている途中から届き始めても(画面をあとから開いた・つなぎ直した)、そこから描く
       if (current) endStroke(current);
-      active.set(sourceId, newStroke(p, sourceId, hue));
+      const s = newStroke(p, sourceId, hue);
+      active.set(sourceId, s);
+      sound.tick(...heardAt(s), TOUCH); // 触れた瞬間に、小さく応える
       return;
     }
     current.ahead.push(p); // 筆先はこの位置を追いかける
@@ -1093,10 +1105,7 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
   // ---------- 毎フレーム ----------
   function update(dt: number, now: number) {
     uClock.value = now * 0.001;
-    let fast = 0, // いちばん速い人の速さ
-      side = 0, // 音の左右
-      weight = 0,
-      pushed = 0;
+    const drawing: Drawing[] = []; // 音にする、描いている人
     for (let i = strokes.length - 1; i >= 0; i--) {
       const s = strokes[i];
       updateStroke(s, dt, now);
@@ -1106,16 +1115,21 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
         strokes.splice(i, 1);
       }
       if (!s.active) continue;
-      const k = Math.min(1, s.speed / FAST);
-      fast = Math.max(fast, k);
-      side += (s.pos.x / (stage.worldW / 2)) * (k + 0.01);
-      weight += k + 0.01;
-      pushed += smoke.avoid(s.pos.x, s.pos.y, s.vel.x, s.vel.y, AVOID_R * s.size * s.trailK) * Math.min(1, s.speed / 8); // 音は、動いて煙をかき分けているときだけ
-      if (!s.sink) split(s);
+      smoke.avoid(s.pos.x, s.pos.y, s.vel.x, s.vel.y, AVOID_R * s.size * s.trailK);
+      if (s.sink) continue;
+      split(s);
+      const [y, x] = heardAt(s),
+        way = Math.atan2(s.vel.y, s.vel.x),
+        bend = Math.abs(Math.atan2(Math.sin(way - s.way), Math.cos(way - s.way))) / dt; // 曲がる速さ(ラジアン/秒)
+      s.way = way;
+      s.heard.fast = Math.min(1, s.speed / FAST);
+      s.heard.turn += (Math.min(1, bend / TURN_FULL) - s.heard.turn) * Math.min(1, dt * 14);
+      Object.assign(s.heard, { x, y });
+      drawing.push(s.heard);
     }
     crowdHeads(heads().length, dt);
     updatePlumes(now);
-    sound.update(fast, weight ? side / weight : 0, pushed);
+    sound.update(drawing);
   }
   // 背景の流体を押すもの: 衝撃の一瞬(左右へ飛ぶ、見えない頭を 2 つ)と、描いている頭
   function movers(dt: number): Mover[] {
