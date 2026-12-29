@@ -3,6 +3,8 @@
 //   スマホ     --input(Input)-->  サーバー   … 起きたことを 1 通にまとめて、最大で毎秒 30 通
 //   サーバー   --frame(Frame)-->  スクリーン … 全員の分を 1 通にまとめて、最大で毎秒 60 通
 
+import { BANDS, SOUND_N } from './voice-shape.ts';
+
 export const WAVE_N = 32; // 声の波形の点の数
 export const INPUT_MS = 33; // スマホが送る間隔。小さくすると描く反応が速くなり、通信量が増える
 export const FRAME_MS = 16; // サーバーがスクリーンへ送る間隔
@@ -17,6 +19,8 @@ export interface Voice {
   clarity?: number;
   brightness?: number;
   wave?: number[];
+  bands?: number[]; // どの高さの音が強いか(口の形と声質。shared/voice-shape.ts)。BANDS 個, 0〜1
+  sound?: number[]; // 子音と音の切れ目 [息, 弾ける音, 閉じた響き, 拍]。SOUND_N 個, 0〜1(client/input/ear.ts)
   side?: 1 | -1; // 声が入ってくる側。1 = 左から, -1 = 右から。手元の画面とスクリーンで、同じ側にする
 }
 
@@ -32,6 +36,7 @@ export interface Shake {
   rollSpeed?: number;
   pitchSpeed?: number;
   twistSpeed?: number;
+  facing?: number[]; // スマホの本当の向き(四元数 x, y, z, w)。いつもの持ち方で 0, 0, 0, 1。roll などと違い、どれだけ回しても頭打ちにならない
 }
 
 // 描く点は起きた順に全部、声と振りはいちばん新しい値だけ
@@ -67,6 +72,7 @@ export interface ServerToClient {
 
 const between = (n: unknown, low: number, high: number): n is number => typeof n === 'number' && n >= low && n <= high;
 const missing = (n: unknown) => n === undefined || n === null;
+const isList = (list: unknown, length: number, low: number): list is number[] => Array.isArray(list) && list.length === length && list.every((n) => between(n, low, 1));
 
 export const isHue = (n: unknown): n is number => between(n, 0, 1);
 export const isId = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{8,64}$/.test(id);
@@ -90,8 +96,16 @@ function readVoice(v: any): Voice | undefined {
     if (v.side !== 1 && v.side !== -1) return undefined;
     out.side = v.side;
   }
+  if (!missing(v.bands)) {
+    if (!isList(v.bands, BANDS, 0)) return undefined;
+    out.bands = [...v.bands];
+  }
+  if (!missing(v.sound)) {
+    if (!isList(v.sound, SOUND_N, 0)) return undefined;
+    out.sound = [...v.sound];
+  }
   if (missing(v.wave)) return out;
-  if (!Array.isArray(v.wave) || v.wave.length !== WAVE_N || !v.wave.every((n: unknown) => between(n, -1, 1))) return undefined;
+  if (!isList(v.wave, WAVE_N, -1)) return undefined;
   out.wave = [...v.wave];
   return out;
 }
@@ -103,6 +117,10 @@ function readShake(s: any): Shake | undefined {
     if (missing(s[key])) continue;
     if (!between(s[key], -1, 1)) return undefined;
     out[key] = s[key];
+  }
+  if (!missing(s.facing)) {
+    if (!isList(s.facing, 4, -1)) return undefined;
+    out.facing = [...s.facing];
   }
   return out;
 }

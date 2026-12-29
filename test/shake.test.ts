@@ -7,7 +7,7 @@ import { createScene, named } from './scene.ts';
 const toHalf = THREE.DataUtils.toHalfFloat;   // 地図は半精度の数で入っている(大小の順は同じ)
 
 test('a shake raises the ground, tilting moves it only after a shake, and it sinks after the hand stops', () => {
-  const { experience: e, scene, tick } = createScene();
+  const { experience: e, scene, tick } = createScene(1780);   // 本番と同じ横長の画面。細いと、山が動ける幅がない
   for (let i = 0; i < 6; i++) tick();
   const [shake] = named(scene, 'shake');
   const { data, width } = shake.children[1].material.uniforms.uMap.value.image;

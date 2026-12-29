@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Voice } from '../../shared/protocol.ts';
 import { toneOf, toneTex } from './tones.ts';
 import { FLOOR_Y, clamp01, f, mix, smooth } from './world.ts';
+import { BANDS, OUTLINE_GLSL, bandsOfWave, lumpOf, nextTurn, paceAt } from '../../shared/voice-shape.ts';
 
 // 声の波。声が画面の外から流れ込み、伸びていく粒の立体を「生み出す」(もとからある形を動かすのではない)
 //  - 静かなとき : 何もない
@@ -17,7 +18,7 @@ import { FLOOR_Y, clamp01, f, mix, smooth } from './world.ts';
 //  - いまの声の高さ: 竜巻の形。低いと、下で太く、ゆるく巻く。高いと、上で細く、細かく巻く(回る速さは、高さでは変わらない)
 //  - 短い間     : 消えかけた同じ波が、続きを話すとまた戻る(新しい波にはならない)
 //  - 声のあと   : 止まった瞬間から暗くなり始め、回転は止まり、ふくらんだ形のまま、進んでいた向きへ減速しながら滑り、粒がほどけて、ふわっと消える
-//  - 話すたび   : 入ってくる側・高さ・傾き・ねじれが変わる
+//  - 人ごと     : 高さ・傾き・ねじれ・表面の模様は、その人に決まったもの(同じ人の同じ言葉は、同じ姿になる)。話すたびに変わるのは、入ってくる側だけ
 //  - 人が増える : それぞれの波が画面いっぱいに重なり、濃く、複雑になる(大きさの上限も粒の数も、全員同じ)
 // しくみ: 波ごとに「声の記録」(時間の目盛り × 特徴)を 1 枚の表に持つ。粒は入口で生まれ、生まれた瞬間の声を記録から読んで、流れていく
 // 色: 舞う粒は、その人の色。波そのものは白〜グレーに、その人の色の粒が混ざる
@@ -36,8 +37,8 @@ const FADE_CURVE = 1.25; // 消え方。大きいほど、止まった瞬間に�
 const FADE_BACK = 0.15; // 短い間(ま)のあと、同じ波が戻ってくるまでの秒数。話の切れ目で、ちらつかないように
 const JOIN = 0.5; // この秒数までの間(ま)なら、同じ波の続きになる
 const TRAVEL = 1.2; // 入口から向こう側まで流れる時間(伸びるときの速さで)
-const EASE = 0.55; // 小さいほど、はじめに速く伸びて、先でゆっくりになる
-const RUSH = 3; // 入ってくるときの速さ(ふだんの何倍か)。大きいほど、声を出した瞬間に応える
+const EASE = 1.1; // 小さいほど、はじめに速く伸びて、先でゆっくりになる
+const RUSH = 4; // 入ってくるときの速さ(ふだんの何倍か)。大きいほど、声を出した瞬間に応える
 const FLOW = [0.4, 1.2] as const; // 伸びきったあと、話し続けている間の流れの速さ(伸びるとき = 1)[小さな声, 大きな声]。大きな声ほど、前へ押し進める
 const SETTLE = 0.1; // 声が止まってから、回転が止まり、入口が閉じるまでの速さ(秒)
 // 声が止まったあとの進み方。マニュアル車のエンジンブレーキのように、離した瞬間からぐっと減速し、止まりきらずに進む
@@ -119,7 +120,7 @@ const STALE = 0.3; // この秒数、声が届かなければ止まったとみ�
 // 声の高さで、波の姿が変わる。[低い声, 高い声]
 const CENTER_Y = [-1.4, 2.1] as const; // 高さ
 const RADIUS = [2.5, 1.05] as const; // 太さ(低い = 大きな竜巻, 高い = きゅっと締まった竜巻)。声の強さでも少し変わる
-const LIVE = 0.8; // 高さと太さのうち、いまの声で波全体がすぐ動く割合。残りは、生まれたときの声のまま流れる(旋律の跡)
+const LIVE = 0.5; // 高さと太さのうち、いまの声で波全体がすぐ動く割合。残りは、生まれたときの声のまま流れる(旋律の跡)
 const BEND = [0.8, 0.2] as const; // 波全体の、ゆったりしたうねりの大きさ(高い声では、ほぼ落ち着く)
 const BEND_RATE = 0.8; // うねりの数(流れの時間 1 あたり)
 const WRAPS = 3.4; // 高い声のとき、らせんが端から端までに巻く回数(低い声では、ほとんど巻かない)
@@ -133,7 +134,7 @@ const CONTRAST = 1.9; // 高い・低いの差を、どれだけ強めるか
 const Y_SPREAD = [0.25, 1.8] as const; // 波ごとの、でたらめな高さのずれ [1 人, 大勢]。1 人のときは、声の高さが分かるよう小さく
 const HIDE = 0.75; // 手前の面が、裏側をどれだけ隠すか(大きいほど立体に見える)
 const WAVE = [0.9, 0.6] as const; // 波の大きさ
-const CYCLES = [0.7, 2.5] as const; // 端から端までに入る波の数
+const CYCLES = [1.4, 3.2] as const; // 端から端までに入る波の数。声の形が、くり返して読めるように
 const RISE = [-0.3, 0.3] as const; // 流れながら、上下へ動いていく量(低い = 沈む, 高い = 上へ)
 const LOOSEN = 0.75; // 消えるとき、どれだけほどけるか
 const TOP = 4.6; // この高さまでに、溶けて消える(画面の上の端)
@@ -145,7 +146,20 @@ const OWN_RANGE = 0.1; // いつもの高さから、これだけ離れたら最
 const OWN_TIME = [3, 12] as const; // いつもの高さと大きさを覚える時間(秒)[はじめ, 慣れたあと]
 const JUMP = 0.2; // 一度にこれ以上(約 9 半音)とんだら、聞きまちがいかもしれないので、少しあとの声でも同じなら信じる
 const JUMP_WAIT = 0.03; // その「少しあと」の秒数。すぐあとの、ほとんど同じ音で確かめても意味がないため
-const PRINT = 0.5; // その人の声の波形を、どれだけ形に混ぜるか
+// その人の口の形と声質(手元の線と同じ計算。shared/voice-shape.ts)が、波の輪郭になる。「あ」は大きく開いた山、「い」は細かく鋭い歯、「う」は丸く静か
+const VOICE_SHAPE = 0.62; // 輪郭が、声の形でふくらみ、くびれる割合。0 = 声の形が出ない。0.8 を超えると、くびれが細くなりすぎる
+const VOICE_TWIST = 0.36; // 下の縁は、どれだけ前の振動か(周期に対する割合。pad.ts の TWIST と合わせる)。上下がずれて、リボンのようにねじれる
+const VOICE_OPEN = 0.22; // 口の開きで変わる、波の太さ(±)。太さを決めるのは、まず声の大きさ
+const CERTAIN = 0.6; // 音程がこれよりはっきりしないときは、口の形を読まない
+// 1 音ごとの姿(手元の線と同じ測り方。client/input/ear.ts)。生まれた瞬間の音を、粒が持ったまま流れるので、話した言葉が、波の上に並ぶ
+const MIST = 1.5; // 息の音(さ・は): 面がほどけて、霧になって広がる距離
+const CRACK = [0.62, 3.4] as const; // 弾ける音(か・た・ぱ): [割れ目の深さ, 粒が飛ぶ距離]
+const GLASS = 0.24; // 閉じた響き(ま・ん): 粒が詰まった、なめらかな面。その分、細くなる割合
+const TIMBRE = 0.3; // 声質が、表面の筋になる深さ
+const SOUND_MORPH = 0.018; // 音の変わり目に追いつく速さ(秒)
+const VOICE_MORPH = 0.03; // 形が、いまの声に追いつく速さ(秒)
+const VOICE_TOP = 4.0; // 声の形の山が届く、いちばん上の高さ
+const VOICE_PLAIN = 0.4; // だれの声でも同じに出る、ひだと盛り上がりを、どれだけ残すか(声の形を隠さないように)
 
 const ALONE = 0.55; // 1 人が使える粒の割合。人が増えると全部に近づく
 const CROWD = 0.3; // 人数でどれだけ早く濃くなるか
@@ -158,9 +172,9 @@ const TONE_MIX = [0.12, 0.9] as const; // 波そのものの色の濃さ [真ん
 const TONE_GAIN = 1.5; // その人の色の粒の明るさ(白い粒と、同じ強さに見えるように)
 
 // 声の記録の表: 1 行 = 1 つの波。[目盛り × 6 マス] + 波そのものの情報 4 マス
-const STEP = 0.03; // 1 目盛りの長さ(流れの時間)
-const STEPS = 48; // 覚えておく目盛りの数。STEP × STEPS は TRAVEL より長くする
-const CELLS = 6; // 高さ・強さ・鋭さ・はっきりさ / 波の位相 / 波形 16 点
+const STEP = 0.02; // 1 目盛りの長さ(流れの時間)
+const STEPS = 70; // 覚えておく目盛りの数。STEP × STEPS は TRAVEL より長くする
+const CELLS = 5; // 高さ・強さ・鋭さ・はっきりさ / 波の位相 / どの高さの音が強いか(2 マス) / 息・弾ける音・閉じた響き・かたまりの太さ
 const PULSES = 16; // ふるえの表の細かさ
 const TEX_W = STEPS * CELLS + 4 + (PULSES / 4) * 4 + 1; // ふるえは、大きさ・明るさ・声の高さ・衝撃の 4 本。最後は、縁の流れの量
 
@@ -178,6 +192,7 @@ const VERT = /* glsl */ `
   int row;
   float clock, phase, tilt, curl, twist, slim, spin, lean, around, swell, turned, whirl, live, tone, aim, edge, wild, hit, rad, born, puff, arm, core;
   vec2 axis;
+  vec4 b0, b1, sound; // 流れの時間 b に入ってきた音。solid の前に、listen で読む
 
   vec3 unit(vec3 v) { return v / max(length(v), 1e-4); } // 長さ 0 でも壊れない
   vec4 info(int i) { return texelFetch(uTable, ivec2(${STEPS * CELLS} + i, row), 0); }
@@ -188,12 +203,8 @@ const VERT = /* glsl */ `
     return mix(texelFetch(uTable, ivec2((n % ${STEPS}) * ${CELLS} + cell, row), 0),
                texelFetch(uTable, ivec2(((n + 1) % ${STEPS}) * ${CELLS} + cell, row), 0), k - i);
   }
-  float printAt(float ph, float b) {
-    float w = fract(ph) * 16.0, i = floor(w);
-    int p = int(i), q = (p + 1) % 16;
-    vec4 A = heard(b, 2 + p / 4), B = p / 4 == q / 4 ? A : heard(b, 2 + q / 4);
-    return mix(A[p % 4], B[q % 4], w - i);
-  }
+  void listen(float b) { b0 = heard(b, 2); b1 = heard(b, 3); sound = heard(b, 4); }
+  ${OUTLINE_GLSL}
   // 道のり s の所に、いま届いている声の強さ
   float pulseAt(float s, int cell) {
     float w = clamp(s, 0.0, 1.0) * ${f(PULSES - 1)}, i = min(floor(w), ${f(PULSES - 2)});
@@ -213,25 +224,37 @@ const VERT = /* glsl */ `
     float lead = 1.0 - clamp(b / 0.4, 0.0, 1.0), tip = sqrt(max(1.0 - lead * lead, 0.0)); // 先頭は、とがらず丸い
     float body = tip * h.y * mix(${byPulse(PULSE_SIZE)}, ${byPulse(WILD_SIZE)}, coil) * (1.0 + ${byPitch(HIT, 'coil')} * hit) * (0.62 + 0.38 * sin(3.14159 * pow(clamp(s, 0.0, 1.0), lean))) * mix(0.75, 1.0, smoothstep(0.0, 0.35, a));
     float ph = ph0 + phase + v * around;
-    float w = mix(sin(ph * 6.28318), printAt(ph, b), ${f(PRINT)}) * ${byPitch(WAVE)} * (0.1 + 0.9 * body) * ${byPulse(PULSE_WAVE)};
+    float w = hillAt(b0, ph) * ${byPitch(WAVE)} * (0.1 + 0.9 * body) * ${byPulse(PULSE_WAVE)};
     w *= ${f(OLD_WAVE)} * (1.0 - 0.65 * clamp(pitch - live, 0.0, 1.0)); // 声が下がったら、前の細かい波はすぐ静まる
     // ひだは、流れる粒と一緒に動く(b で決まるため)
-    float fold = 0.2 * sin(ang * 3.0 + b * 5.0 + phase * 5.0) + 0.13 * sin(ang * 5.0 - b * 8.0 + phase * 9.0) + 0.12 * sin(ang * 2.0 + b * 11.0 - phase * 7.0);
-    float r = slim * ${byPitch(RADIUS, 'tone')} * body * (1.0 + fold) + w * mix(0.55, 1.0, slim);
+    float fold = ${f(VOICE_PLAIN)} * (0.2 * sin(ang * 3.0 + b * 5.0 + phase * 5.0) + 0.13 * sin(ang * 5.0 - b * 8.0 + phase * 9.0) + 0.12 * sin(ang * 2.0 + b * 11.0 - phase * 7.0));
+    // 声質: 強い音域ほど、その細かさの筋が立つ。人ごとに違う
+    fold += ${f(TIMBRE)} * ((b0.y - 0.6) * cos(ang * 7.0 + b * 4.0) + (b1.x - 0.5) * cos(ang * 11.0 - b * 7.0) + 0.7 * (b1.z - 0.5) * cos(ang * 17.0 + b * 10.0));
+    fold *= 1.0 - sound.z;
+    float r = slim * ${byPitch(RADIUS, 'tone')} * body * mix(${f(1 - VOICE_OPEN)}, ${f(1 + VOICE_OPEN)}, openOf(b0)) * (1.0 + fold) + w * mix(0.55, 1.0, slim);
     // 竜巻: 大きな声ほど羽根が盛り上がり、高い声ほどきつく巻いて、先へ向かって少し開く
     edge = cos(ang * ${f(STRANDS)});
     arm = 1.0 + ${f(ARMS)} * wild * cos(ang - 0.3); // 大・中・小の羽根
     // ふくらみと、くびれ。粒と一緒に流れながら、少しずつ変わる
     float swells = sin(b * 5.3 + phase * 11.0 + turned * 0.9) + 0.6 * sin(b * 9.1 - phase * 5.0 - turned * 1.4);
-    puff = mix(1.0, clamp((1.12 + ${f(BLOOM)} * swells) * mix(1.0, 0.5 + 0.6 * born, ${f(CARVE)}), 0.4, 2.0), wild);
+    puff = mix(1.0, clamp((1.12 + ${f(BLOOM * 0.5)} * swells) * mix(1.0, 0.5 + 0.6 * born, ${f(CARVE)}), 0.4, 2.0), wild);
+    r *= sound.w * (1.0 - ${f(CRACK[0])} * sound.y) * (1.0 - ${f(GLASS)} * sound.z); // 1 音ごとのかたまり
     r *= puff * arm * mix(1.0, ${f(CORE[0])}, core);
-    r *= (1.0 + mix(${f(RIDGE)}, ${f(WILD_RIDGE)}, wild) * blade * edge) * mix(1.0, 0.7 + 0.55 * s, coil);
+    r *= mix(1.0, 0.7 + 0.55 * s, coil);
     // 向こう側(s = 1)を基準に巻く。声が上がって巻きが増えるとき、回っている向きへ巻き上がる
     float wind = (1.0 + ${f(CORE[1] - 1)} * core) * (s - 1.0) * mix(twist * 2.4, sign(twist) * ${f(WRAPS * 2 * Math.PI)}, info(3).w);
     // 巻きのきつい所と、ゆるい所が、波の上をゆっくり動いていく
     wind += wild * sign(twist) * ${f(UNEVEN)} * (sin(6.28318 * (s * 1.3 - turned * 0.3) + phase * 3.0) + 0.45 * sin(6.28318 * (s * 2.6 + turned * 0.2) - phase * 8.0));
     float turn = ang + wind + spin;
     aim = turn;
+    // 声の形: 上の縁はいまの振動、下の縁は少し前の振動。横(手前と奥)では 0 なので、立体のまま、輪郭だけがその人の声になる
+    float up = cos(turn);
+    r *= 1.0 + mix(${f(RIDGE)}, ${f(WILD_RIDGE)}, wild) * blade * edge * (1.0 - ${f(1 - VOICE_PLAIN)} * up * up); // 羽根は、輪郭では控えめに
+    float said = up * outlineAt(b0, b1, ph0 - ${f(VOICE_TWIST)} * (0.5 - 0.5 * up), (1.0 - sound.z) * (1.0 - 0.7 * sound.x));
+    r *= 1.0 + ${f(VOICE_SHAPE)} * said * (up < 0.0 && said > 0.0 ? 0.6 : 1.0); // 下は、水面に切られるので控えめに
+    // 画面の上の端で切れないように、山の高さをなめらかに抑える
+    float room = max(1.2, ${f(VOICE_TOP)} - ${byPitch(CENTER_Y, 'tone')} - info(1).x + ${f(WILD_DROP)} * wild * puff);
+    r /= pow(1.0 + pow(r * max(up, 0.0) / room, 6.0), ${f(1 / 6)});
     float bend = curl * sin(3.14159 * (s * 1.5 + phase) - turned * 0.3) + (s - 0.5) * tilt
       + tip * ${byPitch(BEND, 'live')} * sin((b * ${f(BEND_RATE)} + phase) * 6.28318);
     float wob = wind * 0.6 + whirl * 0.5;
@@ -262,6 +285,7 @@ const VERT = /* glsl */ `
     tone = mix(h.x, live, ${f(LIVE)}); wild = live * live * swell; born = g.w;
     float up = r1.z < ${byPitch([0.68, 0.52], 'tone')} ? 1.0 : -1.0;
     // 輪郭 = 上(下)を向いた所のうち、いちばん外にある所
+    listen(b);
     solid(a, b, 0.0, h, g.x);
     float base = aim, high = -9.0;
     for (int i = -1; i <= 1; i++) {
@@ -272,12 +296,14 @@ const VERT = /* glsl */ `
     // 濃い所と薄い所。流れと一緒に、縁に沿って動く
     float along1 = (s + info(${4 + PULSES}).x) * 6.28318, puffs = 0.5 + 0.28 * sin(along1 * 2.0 + phase * 7.0 + up) + 0.22 * sin(along1 * 5.0 - phase * 4.0 + up * 2.0);
     float deep = ${byPitch(RIM_DEEP, 'swell')} * (0.6 + 0.8 * puffs) * (1.0 + 0.6 * hit) * mix(0.6, 1.0, slim);
+    deep *= (1.0 + 2.2 * sound.x) * (1.0 - 0.5 * sound.z);
     deep *= 1.0 + 0.9 * wild; // 激しい声では厚く、やわらかく(細いと、折れ線のように見える)
     // 縁にいちばん多く、外へ急に減る。内側へも少しにじませて、線に見えないようにする
     float d = -log(1.0 - 0.985 * r1.w) * deep * (fract(r1.w * 57.0) < 0.36 ? -0.9 : 1.0);
     float away = step(1.0 - ${f(RIM_AWAY)}, r1.y);
     d += away * ${byPitch(RIM_FAR, 'swell')} * pow(r2.x, 1.7) * mix(0.5, 1.0, slim) * (0.55 + 0.9 * fract(r2.x * 91.0));
     d += burstOut(gone, fract(r1.w * 83.0));
+    d += ${f(CRACK[1])} * sound.y * pow(fract(r2.y * 73.0), 3.0) * (1.0 - exp(-a * 7.0));
     float x = (s * 1.05 - 0.52) * uW;
     vec3 to = vec3(x, axis.x + up * (high + d), 0.0);
     to.y += ${byPitch(RISE, 'tone')} * (a + gone);
@@ -326,7 +352,9 @@ const VERT = /* glsl */ `
     if (b < 0.0) return; // まだ生まれていない
     vec4 h = heard(b, 0);
     if (h.y < 0.02) return; // 声のない所
-    float pitch = h.x, sharp = h.z, loose = max(max(1.0 - h.w, gone * ${f(LOOSEN)}), 0.7 * (1.0 - smoothstep(0.0, 0.25, b))); // 先頭は、もやのようにやわらかい
+    listen(b);
+    vec4 own4 = sound;
+    float pitch = h.x, sharp = h.z, loose = max(max(max(1.0 - h.w, 0.0) * (0.75 - 0.5 * sound.z), gone * ${f(LOOSEN)}), 0.7 * (1.0 - smoothstep(0.0, 0.25, b))); // 先頭は、もやのようにやわらかい
     vec4 own2 = heard(b, 1); // 位相, 生まれたときまでに滑った量, 入口の開き, 生まれたときの声の大きさ
     float slid = max(D.x - own2.y, 0.0); // 生まれてから、慣性で滑った時間
     float open = own2.z;
@@ -351,16 +379,22 @@ const VERT = /* glsl */ `
     float tipped = smoothstep(-0.2, 0.9, edge); // 羽根の先
     float turn0 = aim, rad0 = rad;
     vec2 axis0 = axis;
-    vec3 n = unit(cross(solid(a, b, v + 0.012, h, ph) - q, solid(a + da, b - da, v, heard(b - da, 0), heard(b - da, 1).x) - q) * 100.0);
+    vec3 beside = solid(a, b, v + 0.012, h, ph) - q;
+    listen(b - da);
+    vec3 n = unit(cross(beside, solid(a + da, b - da, v, heard(b - da, 0), heard(b - da, 1).x) - q) * 100.0);
     vec3 rnd = fract(aSeed.wzw * vec3(91.7, 173.9, 317.3)) * 2.0 - 1.0;
 
-    vec3 p = q + rnd * dot(rnd, rnd) * (0.075 + 0.95 * loose * loose) * mix(0.45, 1.0, slim);
+    vec3 p = q + rnd * dot(rnd, rnd) * (0.075 * (1.0 - 0.5 * own4.z) + 0.95 * loose * loose) * mix(0.45, 1.0, slim);
     p.y += ${byPitch(RISE, 'tone')} * (a + gone);
     p += stream(p) * (a * a * 0.13 + gone * (0.25 + 0.55 * gone)); // 流れながら、消えながら、ほどけていく
     p.yz += vec2(cos(turn0), sin(turn0)) * burstOut(gone, fract(aSeed.w * 61.0)) * 0.75; // 声の終わり: 大きいまま、外へ弾ける
     // 鋭い声: ふちから飛び散る
     float spray = step(1.0 - 0.25 * sharp, aSeed.w);
     p += (n + rnd * 0.4 + vec3(0.0, 0.5 * ${byPitch(RISE)}, 0.0)) * spray * sharp * 1.8 * (1.0 - exp(-a * 2.5));
+
+    // 息の音: 面がほどけて、霧になる。弾ける音: 割れ目から、粒が飛ぶ
+    float mist = fract(aSeed.z * 131.0), fly = step(0.5, fract(aSeed.w * 97.0)) * mist * mist;
+    p += (n + rnd * 0.8) * (${f(MIST)} * own4.x * mist * (0.35 + 0.65 * (1.0 - exp(-a * 5.0))) + ${f(CRACK[1])} * own4.y * fly * (1.0 - exp(-a * 7.0))) * mix(0.45, 1.0, slim);
 
     // 大きな声: 羽根の先の粒が、回る向きへ振り飛ばされる
     p += (away + n * 0.45) * ${f(FLING)} * swell * swell * (1.0 - wild) * tipped * step(0.75, fract(aSeed.w * 37.0)) * fract(aSeed.z * 71.0) * (1.0 - exp(-a * 3.0)) * mix(0.5, 1.0, slim);
@@ -379,7 +413,8 @@ const VERT = /* glsl */ `
     float light = pow(max(1e-4, dot(n, normalize(vec3(-0.35, 0.75, 0.55))) * 0.5 + 0.5), 2.4);
     float rim = pow(1.0 - min(abs(n.z), 1.0), 3.0);
     float shade = (0.1 + 1.3 * light + 0.15 * rim) * mix(1.0, smoothstep(-1.1, 0.5, q.z / max(slim, 0.3)), ${f(HIDE)});
-    shade = mix(shade, 0.4, 0.7 * loose);
+    shade = mix(shade, 0.4, max(0.7 * loose, 0.8 * own4.x));
+    shade *= 1.0 + 0.3 * own4.z;
     float even = pow(${f(TRAVEL / (EASE * (1 - Math.exp(-TRAVEL / EASE))))} * exp(-a / ${f(EASE)}), 0.6); // 先でゆっくりになる分、粒が集まって明るくなるのを直す
     vA = ${f(GAIN)} * shade * even * level * own.y * mix(${byPulse(PULSE_LIGHT, 'glow')}, ${byPulse(WILD_LIGHT, 'glow * glow')}, live * live) * (1.0 + 0.5 * hit);
     vA *= mix(1.0, mix(mix(${f(THIN_LIGHT)}, ${f(WILD_THIN)}, wild), 1.0, smoothstep(0.0, 0.45, along(a))), smoothstep(0.35, 1.0, tone)); // 細いと粒が集まるので、白くつぶれないように抑える(入口ほど強く)
@@ -393,7 +428,7 @@ const VERT = /* glsl */ `
     vA *= 1.0 - smoothstep(${f(TOP - 1.3)}, ${f(TOP)}, p.y); // 画面の上の端で切れて見えないように、溶かす
     vA *= (0.5 + 0.5 * fract(aSeed.y * 19.0)) * burstLight(gone);
     vTone = mix(vTone, person, mix(${f(TONE_MIX[0])}, ${f(TONE_MIX[1])}, smoothstep(0.45, 0.95, 1.0 - min(abs(n.z), 1.0)))); // 縁ほど、その人の色
-    float size = uPx * mix(0.0095, 0.0135, fract(aSeed.x * 29.0)); // どの粒もほぼ同じ細かさ
+    float size = uPx * mix(0.0095, 0.0135, fract(aSeed.x * 29.0)) * (1.0 - 0.2 * own4.x); // どの粒もほぼ同じ細かさ
     gl_PointSize = max(1.0, size);
     vA = clamp(vA * min(1.0, size * size), 0.0, 3.0);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p.xy, 0.0, 1.0);
@@ -424,10 +459,14 @@ interface Singer {
   usualDb: number;
   clarity: number;
   sharp: number;
+  bands: number[]; // どの高さの音が強いか
   wave: number[] | null;
+  sound: number[]; // 息, 弾ける音, 閉じた響き, 拍
+  beats: number; // 拍が進んだ回数
   side: 1 | -1 | null; // スマホが決めた、入ってくる側
   stream: Stream | null;
   tone: number;
+  own: number[]; // その人に決まった値(0〜1)
 }
 // ばねで追いかける値
 const FOLLOWED = ['swell', 'glow', 'power', 'now', 'wind'] as const;
@@ -485,19 +524,38 @@ function newStream(v: Singer, row: number, lean: number, pitch: number, loud: nu
     speed: { swell: 0, glow: 0, power: 0, now: 0, wind: 0 }, // それぞれが、いま動いている速さ
     sharp: v.sharp,
     clear: v.clarity,
+    bands: [...v.bands],
     wave: Array.from({ length: 16 }, (_, i) => wavePoint(v, i)),
+    breath: v.sound[0],
+    burst: 0,
+    hum: v.sound[2],
+    lump: 1, // いまの音の太さ
+    top: v.db, // 最近の、いちばん大きい所 (dB)
+    beats: -1, // 数え終えた拍
+    beatAge: 0, // いまの音が始まってからの秒数
     ripple: 0, // 波の位相
     step: -1, // 書き終えた目盛り
     slim: null as number | null,
-    flow: Math.random(), // 縁の粒が、逆向きに流れた量
+    flow: between(0, 1), // 縁の粒が、逆向きに流れた量
     side: v.side ?? (Math.abs(lean) < 0.3 ? either() : lean > 0 ? -1 : 1), // 1 = 左から, -1 = 右から。スマホが決めていれば、手元の線と同じ側
-    y: between(-1, 1),
-    tilt: either() * between(0.2, 0.8),
-    curl: either() * between(0.1, 0.35),
-    twist: either() * between(0.4, 1.3),
-    phase: Math.random() * 10,
+    y: v.own[0] * 2 - 1,
+    tilt: signed(v.own[1], 0.1, 0.6),
+    curl: signed(v.own[2], 0.05, 0.3),
+    twist: signed(v.own[3], 0.4, 1.3),
+    phase: v.own[4] * 10,
   };
 }
+
+// その人の番号から、いつも同じ値を作る(0〜1 を 6 つ)
+function ownOf(id: string) {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return Array.from({ length: 6 }, () => {
+    h = Math.imul(h ^ (h >>> 15), 2246822507) + 0x9e3779b9;
+    return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+  });
+}
+const signed = (n: number, low: number, high: number) => (n < 0.5 ? -1 : 1) * (low + Math.abs(n * 2 - 1) * (high - low)); // 0〜1 → ±(low〜high)
 
 export function createVoiceBurst({ worldW }: { worldW: number }) {
   const dataTex = (data: Float32Array<ArrayBuffer>, w: number, h: number) => new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType);
@@ -561,7 +619,7 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
       if (!(d.volume > 0)) return;
       const raw = d.pitch ?? 0.5;
       // いつもの高さは、まだ分からない。話し声の真ん中との間から始める(最初の一声から、高い・低いが分かる)
-      v = { on: false, quiet: 0, usual: mix(raw, (SPEECH[0] + SPEECH[1]) / 2, 0.5), known: 0, raw, odd: null, oddAge: 0, volume: 0, db: 0, usualDb: mix(toDb(d.volume), (LOUD_RANGE[0] + LOUD_RANGE[1]) / 2, 0.5), clarity: 0.8, sharp: 0.4, wave: null, side: null, stream: null, tone: 0 };
+      v = { on: false, quiet: 0, usual: mix(raw, (SPEECH[0] + SPEECH[1]) / 2, 0.5), known: 0, raw, odd: null, oddAge: 0, volume: 0, db: 0, usualDb: mix(toDb(d.volume), (LOUD_RANGE[0] + LOUD_RANGE[1]) / 2, 0.5), clarity: 0.8, sharp: 0.4, bands: new Array(BANDS).fill(0.6), wave: null, sound: [0, 0, 0, 0], beats: 0, side: null, stream: null, tone: 0, own: ownOf(sourceId) };
       singers.set(sourceId, v);
     }
     if (!(d.volume > 0)) {
@@ -584,6 +642,12 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
     v.clarity = d.clarity ?? v.clarity;
     v.sharp = d.brightness ?? v.sharp;
     v.wave = d.wave ?? v.wave;
+    if (d.sound) {
+      if (d.sound[3] !== v.sound[3]) v.beats++;
+      v.sound = [d.sound[0], Math.max(d.sound[1], v.sound[1]), d.sound[2], d.sound[3]]; // 弾ける音は短いので、使うまで取っておく
+    }
+    // 息や出し終わりの、音程のはっきりしない所では、前の口の形のまま
+    if (v.clarity >= CERTAIN) v.bands = d.bands ?? (d.wave ? bandsOfWave(d.wave, 70 * (1000 / 70) ** v.raw) : v.bands);
     v.side = d.side ?? v.side;
     if (!v.stream) v.stream = begin(v);
   }
@@ -626,7 +690,11 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
       table[o + 5] = S.slid;
       table[o + 6] = S.open;
       table[o + 7] = S.swell;
-      for (let i = 0; i < 16; i++) table[o + 8 + i] = S.wave[i];
+      for (let i = 0; i < BANDS; i++) table[o + 8 + i] = S.bands[i];
+      table[o + 16] = S.breath;
+      table[o + 17] = S.burst;
+      table[o + 18] = S.hum;
+      table[o + 19] = S.lump;
     }
     S.step = last - 1; // 次の目盛りは、着くまで書き直す
   }
@@ -689,7 +757,21 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
       S.last *= 1 - near(0.15);
       S.sharp += (v.sharp - S.sharp) * near(0.1);
       S.clear += (v.clarity - S.clear) * near(0.1);
+      for (let i = 0; i < BANDS; i++) S.bands[i] += (v.bands[i] - S.bands[i]) * near(S.age < 0.12 ? 0.02 : VOICE_MORPH); // 出だしは、最初の口の形へすぐ合わせる
       for (let i = 0; i < 16; i++) S.wave[i] += (wavePoint(v, i) - S.wave[i]) * near(0.25);
+      // 1 音ごとの姿
+      S.beatAge += dt;
+      if (S.beats !== v.beats) {
+        S.beats = v.beats;
+        S.beatAge = 0;
+        S.ripple = nextTurn(S.ripple);
+      }
+      S.breath += (v.sound[0] - S.breath) * near(SOUND_MORPH);
+      S.hum += (v.sound[2] - S.hum) * near(SOUND_MORPH);
+      S.burst = Math.max(v.sound[1], S.burst * (1 - near(0.025)));
+      v.sound[1] = 0;
+      S.top = Math.max(v.db, S.top - 6 * dt);
+      S.lump += (lumpOf(v.db, S.top, S.age < 0.12 ? Infinity : S.beatAge) - S.lump) * near(SOUND_MORPH);
       // 急に大きくなったときの衝撃。話し始めは、ふわっと入るので、そのあとから
       S.calm += (want - S.calm) * near(0.15);
       const push = clamp01((want - S.calm) * 1.6) * smooth(clamp01((S.age - 0.3) / 0.2));
@@ -706,6 +788,9 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
         S.speed[key] *= 1 - near(CARRY);
       }
       S.hit *= 1 - near(HIT_DOWN);
+      S.lump += (1 - S.lump) * near(0.05);
+      S.breath *= 1 - near(0.05);
+      S.burst *= 1 - near(0.025);
     }
     if (S.on) S.env += (0.8 + 0.2 * Math.pow(v.volume, 0.45) - S.env) * near(0.08); // 声が止まったら、そのまま保つ
     const wantSlim = mix(1, SLIM, 1 - Math.exp(-Math.max(0, speaking - 1) / 6));
@@ -716,7 +801,7 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
     while (S.pulses.length > 2 && S.pulses[S.pulses.length - 2].age > Math.max(PULSE_TRAVEL, PITCH_TRAVEL, HIT_TRAVEL)) S.pulses.pop();
     const crowd = (1 - S.slim) / (1 - SLIM);
     const before = S.clock,
-      turns = mix(CYCLES[0], CYCLES[1], S.now) / TRAVEL;
+      turns = paceAt(S.beatAge, mix(CYCLES[0], CYCLES[1], S.now) / TRAVEL);
     S.clock += dt * S.rate;
     record(S, before, turns);
     S.ripple += (S.clock - before) * turns;

@@ -35,6 +35,14 @@ const unit = (a: Vec) => {
   const n = Math.hypot(...a);
   return n > 1e-6 ? a.map((v) => v / n) : null;
 };
+// 向き(持っている人から見た右・上・手前)を、四元数 x, y, z, w にする
+function facingOf([r, u, n]: Vec[]): Vec {
+  const w = Math.sqrt(Math.max(0, 1 + r[0] + u[1] + n[2])) / 2,
+    x = Math.sqrt(Math.max(0, 1 + r[0] - u[1] - n[2])) / 2,
+    y = Math.sqrt(Math.max(0, 1 - r[0] + u[1] - n[2])) / 2,
+    z = Math.sqrt(Math.max(0, 1 - r[0] - u[1] + n[2])) / 2;
+  return [n[1] < u[2] ? -x : x, r[2] < n[0] ? -y : y, u[0] < r[1] ? -z : z, w].map(limit);
+}
 const limit = (n: number) => Math.min(1, Math.max(-1, n));
 // 回転の速さは、端末によって軸の並びと符号が違うことがある。重力の動きといちばん合う読み方を使う
 const READINGS = [1, -1].flatMap((s) => [(r: Turn) => [r.beta * s, r.gamma * s, r.alpha * s], (r: Turn) => [r.alpha * s, r.beta * s, r.gamma * s]]);
@@ -121,7 +129,7 @@ export function createSwing() {
       pose = [mix(right, Math.cos(yaw), near, -Math.sin(yaw)), mix(up, Math.cos(neutral), toward, -Math.sin(neutral)), mix(up, Math.sin(neutral), toward, Math.cos(neutral))];
     return {
       strength, x: v[0] * k, y: v[1] * k, z: v[2] * k,
-      roll: limit(-Math.asin(limit(up[0])) / ROLL), pitch: limit((lean - neutral) / PITCH), twist: limit(turned / TWIST),
+      facing: facingOf(pose), roll: limit(-Math.asin(limit(up[0])) / ROLL), pitch: limit((lean - neutral) / PITCH), twist: limit(turned / TWIST),
       rollSpeed: spin[0], pitchSpeed: spin[1], twistSpeed: spin[2], awake, pose
     };
   }
