@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Shake } from '../../shared/protocol.ts';
 import { createSpray, makeJets, type Jet, type Run } from './shake-spray.ts';
+import type { Quake, Sound } from './sound.ts';
 import { toneColors, toneOf } from './tones.ts';
 import { FLOOR_Y, clamp, clamp01, f, mix } from './world.ts';
 
@@ -82,6 +83,13 @@ const GLOW_MAX = 1.15; // 1 粒の明るさの上限。1 を超えた分だけ�
 const HUSH = 1.5; // 描いている先端のまわりで、大地が沈む半径(描いた粒に場所をゆずる)
 const HUSH_DARK = 0.45; // そのとき暗くなる割合。大きいと、暗い円が追いかけてくるように見える
 const HUSH_ROUGH = 0.6; // その縁の乱れ(0 = きれいな円)
+// 音(どんっ)を鳴らす瞬間: 強いと分かったらすぐ。弱い振りは、頂点を越えたとき
+const SURE = 0.4; // この速さを超えたら、すぐ鳴らす
+const STRUCK = 0.94; // いちばん強いときの、この割合まで落ちたら、頂点を越えたとみなす
+const HEARD = 0.22; // この強さより弱い振りは、鳴らさない
+const RECOIL = 0.25; // 大きな一撃のあと、この秒数は次を鳴らさない(手の反動で「どんっ、どん」と 2 回に聞こえないように)
+// 地響き: 山が動く速さ(1 秒あたり)[この速さから鳴る, いちばん大きく鳴る]。画面の高さが 10
+const QUAKE = [0.9, 15] as const;
 const GENTLE = [0.2, 0.6] as const; // 波が出始める振りの強さと、いつもの高さになる強さ。弱い振りでは、山だけが動く(低い波は、暗い輪に見えるだけなので出さない)
 const HUSH_BACK = 0.8; // 元に戻る速さ(秒)
 const TONE_MIX = 0.75; // 盛り上がった所の、色の濃さ(0 = 白)。どの粒も同じだけ染める。一部の粒だけを濃く染めると、斑点に見えてしまう
@@ -282,6 +290,7 @@ interface Wave {
   tongue: number;
   fine: number;
   jets: Jet[] | null;
+  struck: boolean; // 一撃の音を鳴らしたか
   dir: number;
   peak: number;
   strong: number;
@@ -330,6 +339,9 @@ interface Person {
   turns: Float32Array; // 回す速さと、渦の腕の角度の記録
   arm: number;
   spun: number; // 最後に素早く回してからの秒数
+  struck: number; // 最後の大きな一撃の時刻
+  slide: number; // 山が動く速さ
+  quake: Quake; // 音に伝えること
   clock: number;
   step: number;
   along: [number, number]; // 最近の振りの向き(行きと帰りは、同じ向きとして数える)
@@ -345,7 +357,7 @@ interface Person {
   gone: boolean;
 }
 
-export function createShakeField({ worldW, renderer }: { worldW: number; renderer: THREE.WebGLRenderer }) {
+export function createShakeField({ worldW, renderer, sound }: { worldW: number; renderer: THREE.WebGLRenderer; sound: Pick<Sound, 'impact' | 'sparks'> }) {
   const map = new Float32Array(MAP_W * MAP_H * 4), // R = 盛り上がり, G = 波, B = 描いた粒にゆずる所, A = 素早く回したときの波頭
     half = new Uint16Array(map.length),
     mapTex = new THREE.DataTexture(half, MAP_W, MAP_H, THREE.RGBAFormat, THREE.HalfFloatType);
@@ -509,6 +521,9 @@ export function createShakeField({ worldW, renderer }: { worldW: number; rendere
         arm: 0,
         spun: Infinity,
         clock: 0,
+        struck: -Infinity,
+        slide: 0,
+        quake: { fast: 0, x: 0 },
         step: -1,
         along: [0, 0],
         tilt: { roll: 0, pitch: 0, twist: 0 },
@@ -596,7 +611,7 @@ export function createShakeField({ worldW, renderer }: { worldW: number; rendere
       const big = trail.rested > 0.12 || !trail.list.length || turned - trail.big > GAP;
       if (big) trail.big = turned;
       if (trail.list.length) trail.list[0].end = turned / STEP; // 前の波は、ここまで
-      trail.list.unshift({ gain: big ? 1 : BETWEEN * Math.max(0, 1 - 3 * P.crowd), end: Infinity, at: turned / STEP - (trail.list.length ? 0 : JOIN), cx: P.at.x, cy: P.at.y, rough: ROUGH * vary(), tongue: TONGUE * vary(), fine: vary(), jets: big ? makeJets() : null, dir: 0, peak: 0, strong: 0, twist: 0, x: Math.random() * GRAIN, y: Math.random() * GRAIN }); // 新しい順。場所(cx, cy)は、生まれたときのまま動かない
+      trail.list.unshift({ gain: big ? 1 : BETWEEN * Math.max(0, 1 - 3 * P.crowd), end: Infinity, at: turned / STEP - (trail.list.length ? 0 : JOIN), cx: P.at.x, cy: P.at.y, rough: ROUGH * vary(), tongue: TONGUE * vary(), fine: vary(), jets: big ? makeJets() : null, struck: false, dir: 0, peak: 0, strong: 0, twist: 0, x: Math.random() * GRAIN, y: Math.random() * GRAIN }); // 新しい順。場所(cx, cy)は、生まれたときのまま動かない
       const old = P.clock / STEP - STEPS,
         end = trail.list.findIndex((w) => w.at < old);
       if (end >= 0) trail.list.length = end + 1;
@@ -619,6 +634,16 @@ export function createShakeField({ worldW, renderer }: { worldW: number; rendere
       now.dir = Math.atan2(v[1], v[0]);
       now.twist = trail === P.crests ? v[2] : 0;
     }
+    // 音: ひと振りに 1 回。間引いた小さな波は、弱く。素早く回しただけのときは、波頭のほうで鳴らす
+    const turning = trail === P.crests;
+    if (now && !now.struck && now.peak > HEARD && (size > SURE || size < now.peak * STRUCK) && (!turning || Math.hypot(...P.v) < HEARD)) {
+      now.struck = true;
+      const strong = Math.min(1, Math.max(now.peak, Math.hypot(...(turning ? P.wantSpin : P.want)))), // 手は、もうここまで速くなっている
+        big = now.gain === 1;
+      const recoil = P.clock - P.struck < RECOIL;
+      if (big && !recoil) P.struck = P.clock;
+      if (!recoil) sound.impact(strong * (big ? 1 : 0.5), big && strong > GENTLE[0] + 0.1, now.cx / (worldW / 2));
+    }
     for (const w of trail.list) if (w.jets) throwGrains(P, w, dt, run, trail === P.crests ? 1 : 0);
   }
   // 画面の場所 → 大地の上の場所(シェーダーの flatAt の逆)
@@ -629,7 +654,7 @@ export function createShakeField({ worldW, renderer }: { worldW: number; rendere
   // 盛り上がる山のふもとから、外へ粒が飛び出す。山の上には出さない。高く速く盛り上がるほど多い
   function pushGrains(P: Person, M: Mound, grown: number) {
     const { crowd } = P;
-    spray.pour(grown * (1 - 0.97 * crowd), {
+    const thrown = spray.pour(grown * (1 - 0.97 * crowd), {
       front: (a) => {
         const r = M.R * (1 + 0.55 * Math.random()),
           x = M.x + Math.cos(a) * r,
@@ -640,6 +665,7 @@ export function createShakeField({ worldW, renderer }: { worldW: number; rendere
       scale: runSmall(P),
       tone: P.tone,
     });
+    sound.sparks(thrown);
   }
   function throwGrains(P: Person, w: Wave, dt: number, run: Run, kind: number) {
     const since = P.clock - w.at * STEP,
@@ -656,8 +682,10 @@ export function createShakeField({ worldW, renderer }: { worldW: number; rendere
       if (y < FLOOR_Y + 0.05 || y > TOP - 0.4 || Math.abs(x) > worldW * 0.6) return null;
       return toGround(x, y);
     };
+    let thrown = 0;
     for (const J of w.jets)
-      if (since >= J.from && since < J.from + J.time) spray.emit(J, { front, a: w.dir + J.turn * (Math.abs(w.twist) > 0.6 * w.peak ? 2.6 : 1), power: w.peak, twist: w.twist, amount: w.strong * (1 - 0.97 * crowd), dt, kind, since, scale: runSmall(P), tone: P.tone }); // ひねりは、全方向へ
+      if (since >= J.from && since < J.from + J.time) thrown += spray.emit(J, { front, a: w.dir + J.turn * (Math.abs(w.twist) > 0.6 * w.peak ? 2.6 : 1), power: w.peak, twist: w.twist, amount: w.strong * (1 - 0.97 * crowd), dt, kind, since, scale: runSmall(P), tone: P.tone }); // ひねりは、全方向へ
+    sound.sparks(thrown);
   }
   // 画面の場所 (x, y) の、大地のだいたいの高さ(シェーダーの heightAt を簡単にしたもの)
   function heightNear(x: number, y: number) {
@@ -787,8 +815,12 @@ export function createShakeField({ worldW, renderer }: { worldW: number; rendere
       };
     if (P.fresh) P.at = { ...to };
     P.fresh = false;
-    P.at.x += (to.x - P.at.x) * ease(dt, FOLLOW);
-    P.at.y += (to.y - P.at.y) * ease(dt, FOLLOW);
+    const go = ease(dt, FOLLOW),
+      dx = (to.x - P.at.x) * go,
+      dy = (to.y - P.at.y) * go;
+    P.at.x += dx;
+    P.at.y += dy;
+    P.slide += (Math.hypot(dx, dy) / dt - P.slide) * ease(dt, 0.03);
     mark(P, P.waves, P.v, dt, RUN);
     mark(P, P.crests, P.spin, dt, CREST_RUN);
     swing(P, dt, s);
@@ -1157,5 +1189,17 @@ export function createShakeField({ worldW, renderer }: { worldW: number; rendere
     spray.clear();
     dirty = true;
   }
-  return { group, hear, leave, update, resize, clear, count: () => people.size, grains: () => spray.count() };
+  // 振っている人の勢いの合計と、人数
+  function motion() {
+    let activity = 0,
+      moving = 0;
+    const quakes: Quake[] = [];
+    for (const P of people.values()) {
+      activity += P.power;
+      if (P.power > START) moving++;
+      if (P.mounds.length) quakes.push(Object.assign(P.quake, { fast: clamp01((P.slide - QUAKE[0]) / (QUAKE[1] - QUAKE[0])) * P.glow, x: clamp(P.at.x / (worldW / 2), -1, 1) }));
+    }
+    return { activity, moving, quakes };
+  }
+  return { group, hear, leave, update, resize, clear, motion, count: () => people.size, grains: () => spray.count() };
 }

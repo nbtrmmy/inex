@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Voice } from '../../shared/protocol.ts';
+import type { Singing } from './sound.ts';
 import { toneOf, toneTex } from './tones.ts';
 import { FLOOR_Y, clamp01, f, mix, smooth } from './world.ts';
 import { BANDS, OUTLINE_GLSL, bandsOfWave, lumpOf, nextTurn, paceAt } from '../../shared/voice-shape.ts';
@@ -484,6 +485,7 @@ interface Chunk {
   next: Stream | null; // これからの持ち主
   w: number;
 }
+const hzOf = (raw: number) => 70 * Math.pow(1000 / 70, raw); // 送られてくる高さ(0..1)→ Hz(voice-analysis.ts の F_LOW, F_HIGH と合わせる)
 const between = (a: number, b: number) => a + Math.random() * (b - a);
 const either = () => (Math.random() < 0.5 ? -1 : 1);
 const wavePoint = (v: Singer, i: number) => v.wave?.[i] ?? Math.sin((i / 16) * Math.PI * 2);
@@ -510,6 +512,7 @@ function newStream(v: Singer, row: number, lean: number, pitch: number, loud: nu
     turn: 0, // 話している間の時間(ゆったりしたうねりが進む)
     whirl: 0, // 竜巻が回った角度
     inner: 0, // 芯が、外側より余分に回った角度
+    song: { on: true, loud: 0, asked: loud, pitch, hz: hzOf(v.raw), wave: [], clear: v.clarity, bright: v.sharp, hit: 0, spin: 0, side: 0 } as Singing, // 音に伝えること。いま見えているものと同じ
     turning: 1, // 回る速さ。声が止まると 0 へ
     pause: 0,
     have: 0, // 持っている粒のかたまりの数
@@ -736,6 +739,7 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
     // 角度は足していくだけなので、声の大きさが変わっても跳ばず、なめらかに加速する。向きは、らせんが前へ進んで見えるほう
     const spin = Math.sign(S.twist) * dt * S.turning * mix(WHIRL[0], mix(WHIRL[1], WILD_SPIN, S.now * S.now), Math.pow(S.power, 1.3));
     S.whirl -= spin;
+    S.song.spin = (Math.abs(spin) / dt / (Math.PI * 2)) * STRANDS; // 羽根が通る回数(1 秒あたり)
     S.inner -= spin * CORE[2];
     if (S.on) {
       const asked = feelLoud(v.db, v.usualDb);
@@ -799,6 +803,8 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
     for (const p of S.pulses) p.age += dt;
     S.pulses.unshift({ age: 0, swell: S.swell, glow: S.glow, pitch: S.now, hit: S.hit });
     while (S.pulses.length > 2 && S.pulses[S.pulses.length - 2].age > Math.max(PULSE_TRAVEL, PITCH_TRAVEL, HIT_TRAVEL)) S.pulses.pop();
+    Object.assign(S.song, { on: S.on, loud: S.swell * S.level, pitch: S.now, wave: S.wave, clear: v.clarity, bright: S.sharp, hit: S.hit, side: S.side });
+    if (S.on) Object.assign(S.song, { asked: feelLoud(v.db, v.usualDb), hz: hzOf(v.raw) }); // 止まったら、最後の声のまま
     const crowd = (1 - S.slim) / (1 - SLIM);
     const before = S.clock,
       turns = paceAt(S.beatAge, mix(CYCLES[0], CYCLES[1], S.now) / TRAVEL);
@@ -891,5 +897,5 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
   function resize(w: number) {
     uniforms.uW.value = w;
   }
-  return { group, hear, leave, update, resize };
+  return { group, hear, leave, update, resize, singing: () => streams.map((S) => S.song) };
 }

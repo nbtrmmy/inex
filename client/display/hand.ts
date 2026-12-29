@@ -1,5 +1,6 @@
 import type { Experience } from './experience.ts';
 import { options } from './options.ts';
+import { clamp01 } from './world.ts';
 
 type Timer = ReturnType<typeof setInterval>;
 
@@ -56,6 +57,7 @@ export function startHand(experience: Experience) {
 }
 
 // 声を出さずに試す(開発用): /display?keys=1。この画面の中だけで動き、サーバーへは送らない
+//   ドラッグ = 描く(左ボタンを押したまま動かす)
 //   スペースを押している間 = 声 / マウスの上下 = 声の高さ(上が高い) / 左右 = 声の大きさ(右が大きい。-36〜-14 dB)
 function startKeys(experience: Experience) {
   let timer: Timer | null = null, x = 0.5, y = 0.5;
@@ -73,7 +75,14 @@ function startKeys(experience: Experience) {
     timer = null;
     experience.hearVoice('keys', undefined, { volume: 0 });
   };
-  addEventListener('pointermove', event => { x = event.clientX / innerWidth; y = event.clientY / innerHeight; if (timer !== null) speak(); });
+  let drawing = false;
+  const draw = (type: 'start' | 'move' | 'end') => experience.hearDraw('hand', undefined, { type, x, y: clamp01((y - 0.08) / 0.63) }); // スマホの上端〜下端は、画面の 8〜71% の高さに映る。マウスの真下に線が出るように合わせる
+  const at = (event: PointerEvent) => { x = clamp01(event.clientX / innerWidth); y = clamp01(event.clientY / innerHeight); };
+  addEventListener('pointerdown', event => { if (event.button) return; at(event); drawing = true; draw('start'); });
+  const lift = () => { if (drawing) draw('end'); drawing = false; };
+  addEventListener('pointerup', lift);
+  addEventListener('pointercancel', lift);
+  addEventListener('pointermove', event => { at(event); if (drawing) draw('move'); if (timer !== null) speak(); });
   addEventListener('keydown', event => {
     if (event.code !== 'Space') return;
     event.preventDefault();

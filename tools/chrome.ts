@@ -31,14 +31,16 @@ export async function openChrome({ width = 1600, height = 900, flags = [] as str
   await new Promise((done) => (socket.onopen = done));
 
   const waiting = new Map<number, (result: any) => void>(),
-    errors = new Set<string>(); // ページで出たエラーと警告
+    errors = new Set<string>(), // ページで出たエラーと警告
+    listeners = new Map<string, (params: any) => void>(); // 知らせの名前 → 受け取る関数
   let last = 0;
   socket.onmessage = ({ data }) => {
     const m = JSON.parse(data);
     if (m.id) {
       waiting.get(m.id)?.(m.result ?? m.error);
       waiting.delete(m.id);
-    } else if (m.method === 'Runtime.exceptionThrown') errors.add(m.params.exceptionDetails.exception?.description?.slice(0, 500) ?? m.params.exceptionDetails.text);
+    } else if (listeners.has(m.method)) listeners.get(m.method)!(m.params);
+    else if (m.method === 'Runtime.exceptionThrown') errors.add(m.params.exceptionDetails.exception?.description?.slice(0, 500) ?? m.params.exceptionDetails.text);
     else if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type)) errors.add(m.params.args.map((a: any) => a.value ?? a.description).join(' ').slice(0, 1500));
   };
   const send = (method: string, params = {}) =>
@@ -52,6 +54,7 @@ export async function openChrome({ width = 1600, height = 900, flags = [] as str
   return {
     send,
     errors,
+    on: (method: string, listener: (params: any) => void) => void listeners.set(method, listener),
     async open(url: string) {
       await send('Page.navigate', { url });
       await sleep(2000);

@@ -46,7 +46,7 @@ export function createExperience(parts: GpuParts = gpuParts) {
     field = parts.createFluidField({ renderer, PR, dotTex, worldW: stage.worldW, idle: options.shake ? 0 : 1 }), // 背景の流体(全員で共有する。頭が近くを通ると巻き込まれ、光る)
     wake = parts.createWake({ renderer, PR }), // 航跡: 頭から流れ出す、その人の色の流体
     voice = options.voice ? createVoiceBurst({ worldW: stage.worldW }) : null, // 声が生み出す、粒のほとばしり
-    ground = options.shake ? createShakeField({ worldW: stage.worldW, renderer }) : null, // 画面いっぱいの粒の大地。振ると隆起する
+    ground = options.shake ? createShakeField({ worldW: stage.worldW, renderer, sound }) : null, // 画面いっぱいの粒の大地。振ると隆起する
     strokes = createStrokes({ stage, dotTex, smoke, dust, floor, sound });
   scene.add(dust.points, smoke.points, field.points, wake.points, floor.mesh);
   if (voice) scene.add(voice.group);
@@ -100,7 +100,11 @@ export function createExperience(parts: GpuParts = gpuParts) {
     floor.update(dt, t);
     voice?.update(dt, { pixelsPerUnit: stage.pixelsPerUnit() });
     ground?.update(dt, { pixelsPerUnit: stage.pixelsPerUnit(), heads });
-    stage.moveCamera(Math.min(real, 0.1), t, strokes.motion());
+    const drawing = strokes.motion(),
+      singing = voice?.singing() ?? [],
+      shaking = ground?.motion() ?? { activity: 0, moving: 0, quakes: [] };
+    sound.breathe(drawing.activity + singing.reduce((sum, { loud }) => sum + loud, 0) + shaking.activity, singing, shaking.moving, shaking.quakes);
+    stage.moveCamera(Math.min(real, 0.1), t, drawing);
     stage.render(floor, sketch);
   }
 
@@ -121,6 +125,7 @@ export function createExperience(parts: GpuParts = gpuParts) {
     hearShake,
     leave,
     startAudio: sound.start,
+    probeAudio: sound.probe,
     // 確認用の数値
     stats: () => ({ strokes: strokes.total(), smoke: smoke.count(), dust: dust.count(), shakes: ground?.count() ?? 0, grains: ground?.grains() ?? 0 }),
   };
