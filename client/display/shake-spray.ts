@@ -26,8 +26,8 @@ const LIFE = [0.4, 1.5] as const; // 一生(秒)
 const SIZE = 0.0135; // 粒の大きさ
 const GRAIN = [0.6, 1.7] as const; // 粒ごとの大きさの倍率 [ほとんどの粒, ごくまれな大きい粒]。そろった丸だと、魚の卵に見える
 const TONE = 0.8; // その人の色の濃さ(1 = そのまま)。1 粒だけが目立って、斑点に見えないように、少し白へ寄せる
-const LIGHT = 14; // 明るさ
-const BRIGHTEST = 0.95; // 1 粒の明るさの上限。1 を超えると、1 粒ずつに光の輪が付いて、卵に見える(重なった所は、足し算で明るくなる)
+const LIGHT = 10; // 明るさ
+const BRIGHTEST = 0.75; // 1 粒の明るさの上限。1 を超えると、1 粒ずつに光の輪が付いて、卵に見える(重なった所は、足し算で明るくなる)
 
 const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 0.75; // だいたい -1〜1。まれに ±2
 const SIN = Float32Array.from({ length: 1024 }, (_, i) => Math.sin((i / 1024) * Math.PI * 2)); // 粒が多いので、表で済ませる

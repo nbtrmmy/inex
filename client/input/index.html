@@ -1,34 +1,26 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>inEX — Your space</title>
+  <meta name="theme-color" content="#0c0c0c">
+  <title>inEX</title>
   <style>
-    :root { --me: #b8ff1f; }
-    html, body { margin: 0; height: 100%; background: #151515; overflow: hidden; overscroll-behavior: none; }
+    html, body { margin: 0; height: 100%; background: #0c0c0c; overflow: hidden; overscroll-behavior: none; }
+    body { color: #f2f2f2; font-family: ui-monospace, 'SF Mono', Menlo, monospace; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
     canvas { display: block; touch-action: none; }
-    body { color: #e6e9f2; font-family: system-ui, sans-serif; }
-    #status { position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); left: 18px; right: 18px; font-size: 12px; color: #aeb6cb; pointer-events: none; }
-    #clear { position: fixed; right: 18px; top: max(18px, env(safe-area-inset-top)); border: 1px solid #ffffff30; border-radius: 24px; padding: 10px 16px; color: #e6e9f2; background: #15151580; }
-    #welcome { position: fixed; inset: 0; z-index: 10; display: grid; place-content: center; text-align: center; padding: 24px; background: #151515e0; }
-    #welcome.hidden { display: none; }
-    h1 { font-size: 36px; font-weight: 400; letter-spacing: .12em; margin: 0 0 20px; }
-    p { font-size: 14px; line-height: 1.9; color: #b6bfd4; }
-    #chip { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--me); margin-right: 8px; vertical-align: -1px; box-shadow: 0 0 12px var(--me); }
-    #start { margin: 20px auto; padding: 14px 36px; border: 0; border-radius: 30px; color: #151515; background: var(--me); font: inherit; font-weight: 700; }
+
+    /* 困ったときだけ出る 1 行(再接続中・満員・許可されていない) */
+    #status { position: fixed; z-index: 2; top: max(16px, env(safe-area-inset-top)); left: 24px; right: 24px; text-align: center; font-size: 12px; line-height: 1.6; color: #a8a8a8; pointer-events: none; }
+
+    /* はじめる前。言葉は 1 つだけ。どこをタップしても、はじまる */
+    #start { position: fixed; inset: 0; z-index: 1; box-sizing: border-box; width: 100%; padding: calc(48.5vh + 28px) 0 0; border: 0; display: flex; justify-content: center; align-items: flex-start; background: none; color: #f2f2f2; font: 14px ui-monospace, 'SF Mono', Menlo, monospace; touch-action: manipulation; transition: opacity .5s, visibility .5s; }
+    #start.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
   </style>
 </head>
 <body>
-  <button id="clear" aria-label="スクリーンから自分の線を消す">描きなおす</button>
-  <div id="status" role="status">接続中…</div>
-  <div id="welcome">
-    <h1>inEX</h1>
-    <p>指で描く。からだを揺らす。声を重ねる。<br>あなたの動きが、スクリーンに咲いていく。</p>
-    <button id="start">はじめる</button>
-    <p><span id="chip"></span>この色が、スクリーン上のあなたの筆先です。</p>
-    <p>マイクと動きのアクセスを許可したら、<br>スマホではなくスクリーンを見ながら操作してください。</p>
-  </div>
+  <div id="status" role="status"></div>
+  <button id="start" aria-label="Tap to start">Tap</button>
   <script type="module" src="./main.ts"></script>
 </body>
 </html>
