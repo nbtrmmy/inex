@@ -3,8 +3,10 @@
 //   pitch      : 音の高さ (0..1。70Hz → 0, 1000Hz → 1 の対数)。音程がないときは前の値のまま
 //   clarity    : 音程のはっきりさ (0..1。歌う・母音 → 高い、ささやき・「シー」 → 低い)
 //   brightness : 音色の明るさ (0..1。スペクトルの重心。こもった声 → 低い、鋭い声 → 高い)
+//   bands      : どの高さの音が強いか (BANDS 個, 0..1。口の形と、その人の声質)
 //   wave       : 波形の形 (WAVE_N 個, -1..1)。音程があれば 2 周期ぶん、なければ短い区間
 import { WAVE_N, type Voice } from '../../shared/protocol.ts';
+import { bandsOf } from '../../shared/voice-shape.ts';
 
 type Samples = Float32Array<ArrayBuffer>;
 
@@ -173,5 +175,5 @@ export function analyzeVoice(samples: Samples, spectrumDb: Samples, sampleRate: 
   }
   for (let j = 0; j < WAVE_N; j++) wave[j] = round2(wave[j] / peak);
 
-  return { volume: round3(volume), pitch: round2(pitch), clarity: round2(clarity), brightness: round2(brightness), wave };
+  return { volume: round3(volume), pitch: round2(pitch), clarity: round2(clarity), brightness: round2(brightness), wave, ...(spectrumDb?.length ? { bands: bandsOf(spectrumDb, sampleRate) } : {}) };
 }

@@ -29,14 +29,33 @@ const STALE = 0.2; // これだけ知らせが来なければ、手が止まっ�
 const PUNCH = 1.5; // 振りの強さの効き方(大きいほど、弱い振りと強い振りの差が開く)
 const RENEW = 0.45; // 新しい山に替わる間隔の下限(秒)。短いほど次々に替わる。短すぎるとちらつく
 const SINK = 0.11; // 前の山が沈む速さ(秒)
-const SCATTER = [0.5, 0.3] as const; // 新しい山が、前の場所からずれる幅(山の半径に対する割合)[振った向き, でたらめ]
+const SCATTER = [0.5, 0] as const; // 新しい山が、手の場所からずれる幅(山の半径に対する割合)[振った向き, でたらめ]。でたらめは 0: 場所は、振った人の手だけが決める
 const HEIGHT = 4.6; // 山の高さ(画面の高さが 10)
 const SIZE = [1.7, 3.5] as const; // 山の広がり(半径)[弱い, 強い]
-const STRETCH = 0.35; // 振った向きへ、山が長くなる割合
+const STRETCH = 0.6; // 振った向きへ、山が長くなる割合
 const MOVE = [0.31, 2.7] as const; // 傾けたとき、山が動く幅 [横: 画面の幅に対する割合, 縦]
 const FOLLOW = 0.07; // 傾きについていく速さ(秒)。動くのは、いま振っている山だけ
-const SPIRAL = 0.75; // ひねったとき、尾根が渦を巻く強さ
+const SPIRAL = 1; // ひねったとき、尾根が渦を巻く強さ
 const WAVE = 0.95; // 大地を走る波の高さ
+// スマホの面が、そのまま大地の面になる(手元の輪と同じ)。手首を返すと、粒の大地が 3D で回る。中心は、いまの手首の向き。
+// 外側ほど、少し前の向きになるので、返している間は、大地が中心から外へねじれていく。山も一緒に傾く
+const TURN_WIDE = [7.8, 2.1] as const; // 回る範囲の半径 [1 人, 大勢]
+const TURN_CORE = 0.35; // そのうち、手首の向きそのままに回る所の割合。外は、だんだん平らな大地へつながる
+const TURN_LATE = 2; // 外側の遅れ(走る波が届く時間の何倍か)。大きいほど、よくねじれる
+const TURN_FULL = 1.15; // いちばん大きい角度(ラジアン)。これより立てると、板が真横から見えて、粒が消える
+const TURN_AWAY = 0.5; // 奥へ倒すときは、角度をこの割合まで抑える(斜め上から見ているので、すぐ真横になってしまう)
+const TURN_LIGHT = 1.0; // 回っている大地の明るさ
+const TURN_W = 96, TURN_H = 48;
+// 走る波にも、傾きが残る。右へ傾けると、右側が沈み、左側が持ち上がる
+const LEAN = 1.6; // 走る波の、持ち上がる側の高さ。波は、生まれた瞬間の傾きのまま走るので、手首を返しながら振ると、波がねじれる
+const LEAN_FAR = 0.25; // 遠くまで走る間の、傾きの減り方(0 = 減らない)
+const HILL_LEAN = 0.5; // 山が、いまの傾きにつれて片側へ高くなる割合
+const ECHO = 0.45; // 波のうしろに続く、手の動きの跡(手元の輪の列)の高さ。0 = なし
+const ECHO_EVERY = 0.07; // その間隔(秒)
+const ECHO_LAST = 0.32; // 続く長さ(秒)。長いと、波が重なってごちゃつく
+const LAND = 0.4; // 山の形のうち、地形(でたらめ)が決める割合。残りは、手の動きが決める
+const TURN_RISE = 0.7; // 振らずに、素早く回した・ひねったときの、山の高さ(振ったときに対する割合)
+const LAND_FINE = 0.62; // 山に使う地形の細かさ(いつもの平らな大地は 0.34)。細かいので、山の形ではなく、岩肌に見える
 const RUN: Run = [5, 0.28, 7]; // 波の走り方 [弾けて飛び出す長さ, その減速の速さ(秒), 減速したあと、画面の端の外まで抜けていく速さ]。はじめは 長さ ÷ 秒 の速さ。秒が小さいほど、弾ける
 const CREST_RUN: Run = [6.5, 0.3, 8]; // 波頭の走り方(同じ)
 const SNAP = [0.055, 0.035] as const; // 先端が通ったあと [高いままの秒数, 引いていく速さ(秒)]。小さいほど、細く鋭い。大きいと、こぶがぬるっと滑って見える
@@ -45,13 +64,13 @@ const START_R = 2.4; // 波が走り出す所(中心からの距離)。山のふ
 const GAP = 0.65; // 振り続けている間、大きな波を出す間隔(秒)。短いほど、波が重なってごちゃつく
 const BETWEEN = 0.2; // その間の振りの波の高さ(大きな波に対する割合)。3 人以上のときは出さない
 const REACH = 4.5; // 波が低くなっていく長さ(大きいほど、端まで高いまま)
-const CROWD_FAR = [0.5, 4] as const; // 大勢のとき、波を画面の端まで出さない [この混みぐあいから短くする(0.5 = 5 人くらい), いちばん混んだときの長さ]
+const CROWD_FAR = [0.5, 3.5] as const; // 大勢のとき、波を画面の端まで出さない [この混みぐあいから短くする(0.5 = 5 人くらい), いちばん混んだときの長さ]
 const CREST = 3.4; // 素早く回したとき、飛んでいく波頭の高さ
 const CREST_REACH = [2.5, 6] as const; // 波頭が低くなっていく長さ[ゆっくり, 速い]
 const CREST_PUNCH = 1.3; // 回す速さの効き方(大きいほど、ゆっくりと速いの差が開く)
 const ARM_TURN = 13; // いちばん速くひねったとき、2 本の渦の腕が回る速さ(ラジアン/秒)
-const ROUGH = 0.24; // 波と波頭の先端の乱れ。先に走る所と遅れる所の差(進んだ距離に対する割合)。0 = きれいな円
-const TONGUE = 1.05; // 先端の高低差。大きいほど、舌のようにちぎれる(0 = どこも同じ高さ)
+const ROUGH = 0.18; // 波と波頭の先端の乱れ。先に走る所と遅れる所の差(進んだ距離に対する割合)。0 = きれいな円
+const TONGUE = 0.65; // 先端の高低差。大きいほど、舌のようにちぎれる(0 = どこも同じ高さ)
 const VARY = 0.45; // 乱れの強さと細かさが、波ごとに違う幅
 const TONGUES = 1.8; // 舌の細かさ(大きいほど、細かく分かれる)
 const RAGGED = 0.3; // 先端の細かいギザギザ(地面の起伏に引っかかる幅)
@@ -108,8 +127,8 @@ const LAND_FRAG = /* glsl */ `
     return mix(mix(hash(i), hash(i + vec2(1, 0)), w.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), w.x), w.y);
   }
   // 動かない地形: とがった尾根が、大きいものから小さいものへ重なる
-  float land(vec2 g, vec2 seed) {
-    vec2 p = vec2(g.x, g.y * ${f(DEEP)}) * 0.34 + 40.0 + seed;
+  float land(vec2 g, vec2 seed, float fine) {
+    vec2 p = vec2(g.x, g.y * ${f(DEEP)}) * fine + 40.0 + seed;
     p += (vec2(noise(p * 0.8 + 7.0), noise(p * 0.8 + 19.0)) - 0.5) * 1.1;
     float sum = 0.0, amp = 0.62, keep = 1.0;
     for (int i = 0; i < 4; i++) {
@@ -124,13 +143,14 @@ const LAND_FRAG = /* glsl */ `
   }
   void main() {
     vec2 g = vec2((vAt.x - 0.5) * uW * ${f(LAND_SPAN)}, vAt.y);
-    gl_FragColor = vec4(land(g, uSeeds[0]), land(g, uSeeds[1]), land(g, uSeeds[2]), land(g, uSeeds[3]));
+    gl_FragColor = vec4(land(g, uSeeds[0], ${f(LAND_FINE)}), land(g, uSeeds[1], ${f(LAND_FINE)}), land(g, uSeeds[2], ${f(LAND_FINE)}), land(g, uSeeds[3], 0.34));
   }
 `;
 
 // 大地の場所 g = (横, 奥行き 0〜1) → 画面の場所と高さ。粒と、奥を隠す面の両方で使う
 const GROUND = /* glsl */ `
   uniform sampler2D uMap, uPeaks, uLand, uTint; // uPeaks = どの地形が、どれだけ盛り上がっているか
+  uniform sampler2D uTurn, uUpright; // 大地が 3D で回った分 [右へ, 奥へ, 上へ, 明るさ] / 上だった向きが、どれだけ動いたか
   uniform float uW, uPx;
   float persp(float v) { return 1.0 / (1.0 + v * ${f(1 / FAR - 1)}); }
   vec2 flatAt(vec2 g) { float c = persp(g.y); return vec2(g.x * c, ${f(FLOOR_Y)} + ${f(SPAN / (1 - FAR))} * (1.0 - c)); }
@@ -152,20 +172,29 @@ const GROUND = /* glsl */ `
     vec4 m = feel(g, l);
     float up = 1.9 * (1.0 - exp(-m.x / 1.9)); // 人の山が重なっても、高くなりすぎない
     ridge = smoothstep(0.5, 0.95, dot(k, q));
+    q = mix(vec3(0.45), q, ${f(LAND)});
     float foot = smoothstep(0.0, 0.09, g.y); // 手前の端は持ち上げない(足元に穴をあけない)
     return foot * (${f(HEIGHT)} * up * dot(k, 0.16 + q * sqrt(q) + 0.5 * up * up * (0.35 + q)) + m.y * (0.55 + 0.6 * l) + crestOf(m) * (0.7 + 0.8 * l) - 0.12 * m.z) + 0.1 * l;
   }
+  vec3 upright = vec3(0.0, 0.0, 1.0); // いま調べた所の、大地の上の向き(右, 奥, 上)
+  float turnLit = 0.0, deeper = 0.0; // 明るさ / 回って、奥へ動いた分
   vec2 raise(vec2 g, float h) {
     float c = persp(g.y);
     vec2 at = flatAt(g);
-    at.x *= 1.0 + 0.035 * h; // 手前へ迫ってくる
-    at.y += h * c;
+    vec4 t = texture2D(uTurn, cell(at));
+    upright = normalize(vec3(0.0, 0.0, 1.0) + texture2D(uUpright, cell(at)).xyz);
+    turnLit = t.w;
+    vec3 to = t.xyz * smoothstep(0.0, 0.16, g.y) + upright * h * c;
+    at.x = at.x * (1.0 + 0.035 * h) + to.x; // 手前へ迫ってくる
+    float far = at.y + to.y * ${f(SQUASH)}, near = clamp(1.0 - (far - ${f(FLOOR_Y)}) * ${f((1 - FAR) / SPAN)}, 0.45, 1.05);
+    deeper = (1.0 / near - 1.0) / ${f(1 / FAR - 1)} - g.y;
+    at.y = far + to.z;
     return at;
   }
   // 重なりの前後は、ほかの表現より奥の、ごく薄い範囲だけを使う(線や声を隠さない)
   vec4 place(vec2 at, float v, float back) {
     vec4 p = projectionMatrix * modelViewMatrix * vec4(at, 0.0, 1.0);
-    p.z = 0.985 + 0.014 * v + back;
+    p.z = 0.985 + 0.014 * clamp(v + deeper, -0.03, 1.05) + back;
     return p;
   }
 `;
@@ -188,11 +217,13 @@ const VERT = /* glsl */ `
     vec4 m = feel(g, texture2D(uLand, vec2(g.x / (uW * ${f(LAND_SPAN)}) + 0.5, g.y)).a);
     float crest = crestOf(m);
     vec2 at = raise(g, h);
-    float up = smoothstep(0.02, 0.5, m.x), run = min(1.0, abs(m.y) * 1.8);
+    vec3 half_ = vec3(0.0, 0.0, 1.0) + upright; // 斜面の向きも、大地と一緒に傾ける
+    n = n - half_ * dot(half_, n) / (1.0 + upright.z) + 2.0 * n.z * upright;
+    float up = smoothstep(0.02, 0.5, m.x), run = min(1.0, max(m.y, -0.4 * m.y) * 1.8); // 沈んだ側は、暗く
     // 左上からの光。山の片側が光り、反対側は影になる
     float light = pow(max(0.0, dot(n, normalize(vec3(-0.62, 0.35, 0.62)))), 2.2);
-    float still = mix(light, max(light, 0.4), smoothstep(0.0, 0.06, m.x + abs(m.y) + crest + m.z)); // 動いている所のまわりに、暗い輪を作らない
-    vA = ${f(REST)} * (0.45 + 1.1 * still) * (1.0 - ${f(HUSH_DARK)} * m.z) + (${f(GAIN)} * up * (0.03 + 0.72 * light + 0.3 * smoothstep(1.5, 4.5, h)) + ${f(RIDGE_LIGHT)} * up * top * smoothstep(0.5, 2.6, h) * (0.35 + 0.65 * light) + ${f(WAVE_LIGHT)} * run * (0.25 + 0.75 * light) + min(1.0, crest * crest * 1.5) * (${f(CREST_LIGHT)} + 1.1 * light)) * (1.0 - 0.5 * m.z);
+    float still = mix(light, max(light, 0.4), smoothstep(0.0, 0.06, m.x + abs(m.y) + crest + m.z + turnLit)); // 動いている所のまわりに、暗い輪を作らない
+    vA = ${f(REST)} * (0.45 + 1.1 * still) * (1.0 - ${f(HUSH_DARK)} * m.z) + (${f(GAIN)} * up * (0.03 + 0.72 * light + 0.3 * smoothstep(1.5, 4.5, h)) + ${f(RIDGE_LIGHT)} * up * top * smoothstep(0.5, 2.6, h) * (0.35 + 0.65 * light) + ${f(WAVE_LIGHT)} * run * (0.25 + 0.75 * light) + ${f(TURN_LIGHT)} * turnLit * (0.13 + light) + min(1.0, crest * crest * 1.5) * (${f(CREST_LIGHT)} + 1.1 * light)) * (1.0 - 0.5 * m.z);
     vA *= (0.55 + 0.9 * aSeed.x) * mix(1.0, 0.62, g.y);
     vA *= smoothstep(${f(FLOOR_Y)}, ${f(FLOOR_Y + 0.25)}, at.y);
     vec4 tint = texture2D(uTint, cell(flatAt(g))); // 盛り上げた人の色 × 高さ
@@ -245,6 +276,7 @@ interface Mound {
   long: number;
   axis: number;
   twist: number;
+  lean: Spot; // 傾き(右へ・奥へ、どれだけ持ち上がるか)
 }
 
 // ひと振りごとの波。時刻は STEP を 1 とする
@@ -279,6 +311,11 @@ const newTrail = (): Trail => ({ dir: null, along: 0, peak: 0, rested: 0, big: -
 
 const ANGLES = ['roll', 'pitch', 'twist'] as const;
 type Angles = Record<(typeof ANGLES)[number], number>;
+// 向きが届かないとき(マウスで試すとき)は、角度から作る
+function facingFrom({ roll, pitch, twist }: Angles) {
+  const v = [-0.7 * pitch, 0.75 * roll, -1.1 * twist], a = Math.hypot(...v);
+  return a < 1e-4 ? [0, 0, 0, 1] : [...v.map((n) => (n / a) * Math.sin(a / 2)), Math.cos(a / 2)];
+}
 
 interface Person {
   home: Spot;
@@ -292,6 +329,11 @@ interface Person {
   want: Triple;
   v: Triple;
   past: Float32Array; // 手の速度の記録
+  lean: Spot; // いまの傾き。右へ・奥へ 1 進むと、どれだけ持ち上がるか(-1〜1)
+  leans: Float32Array; // その記録
+  facing: number[]; // スマホの向き(四元数)
+  wantFacing: number[];
+  facings: Float32Array; // その記録
   spin: Triple; // 回す速さ(右へ・奥へ・ひねり)
   wantSpin: Triple;
   turns: Float32Array; // 回す速さと、渦の腕の角度の記録
@@ -331,10 +373,17 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     tintTex = new THREE.DataTexture(tintHalf, MAP_W, MAP_H, THREE.RGBAFormat, THREE.HalfFloatType);
   tintTex.minFilter = tintTex.magFilter = THREE.LinearFilter;
   tintTex.needsUpdate = true;
+  const dataMap = () => {
+    const now = new Float32Array(TURN_W * TURN_H * 4), half = new Uint16Array(now.length), tex = new THREE.DataTexture(half, TURN_W, TURN_H, THREE.RGBAFormat, THREE.HalfFloatType);
+    tex.minFilter = tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    return { now, half, tex };
+  };
+  const turnMap = dataMap(), uprightMap = dataMap();
   const landRT = new THREE.WebGLRenderTarget(LAND_W, LAND_H, { type: THREE.HalfFloatType, depthBuffer: false });
   const newSeed = () => new THREE.Vector2(Math.random() * 160, Math.random() * 160);
   const seeds = [newSeed(), newSeed(), newSeed(), new THREE.Vector2()];
-  const uniforms = { uPeaks: { value: peaksTex }, uLand: { value: landRT.texture }, uSeeds: { value: seeds }, uMap: { value: mapTex }, uW: { value: worldW }, uPx: { value: 200 }, uTint: { value: tintTex } };
+  const uniforms = { uPeaks: { value: peaksTex }, uLand: { value: landRT.texture }, uSeeds: { value: seeds }, uMap: { value: mapTex }, uW: { value: worldW }, uPx: { value: 200 }, uTint: { value: tintTex }, uTurn: { value: turnMap.tex }, uUpright: { value: uprightMap.tex } };
 
   // 粒: 奥から手前まで、1 列おきに半分ずらして敷きつめる。ほんの少しだけばらす
   const count = COLS * ROWS,
@@ -424,7 +473,7 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
 
   // 山の中心。1 人なら画面の真ん中、増えたら、ほかの人から遠い所を選ぶ
   function freeSpot(taken: Spot[]): Spot {
-    if (!taken.length) return { x: (Math.random() - 0.5) * worldW * 0.14, y: -0.5 + (Math.random() - 0.5) * 0.9 };
+    if (!taken.length) return { x: 0, y: -0.5 };
     const many = clamp01(taken.length / 12);
     let best = { x: 0, y: 0, near: -1 };
     for (let i = 0; i < 40; i++) {
@@ -461,6 +510,11 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
         want: [0, 0, 0],
         v: [0, 0, 0],
         past: new Float32Array(STEPS * 2),
+        lean: { x: 0, y: 0 },
+        leans: new Float32Array(STEPS * 2),
+        facing: [0, 0, 0, 1],
+        wantFacing: [0, 0, 0, 1],
+        facings: Float32Array.from({ length: STEPS * 4 }, (_, i) => (i % 4 === 3 ? 1 : 0)),
         spin: [0, 0, 0],
         wantSpin: [0, 0, 0],
         turns: new Float32Array(STEPS * 4),
@@ -489,6 +543,7 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     P.want = [x * cap, y * cap, z * cap];
     P.wantSpin = spin.map((n) => n / Math.max(1, pace)) as Triple;
     for (const key of ANGLES) P.tilt[key] = d[key] ?? P.tilt[key];
+    P.wantFacing = d.facing ?? facingFrom(P.tilt);
     if (P.fresh) P.angle = { ...P.tilt };
     if (at) P.home = { x: at.x, y: at.y };
     if (size >= START || pace >= START) {
@@ -652,7 +707,7 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
       gy = (y * k + GRAIN * 64 + w.y) | 0;
     return ((gy & (GRAIN - 1)) * GRAIN + (gx & (GRAIN - 1))) * 2;
   }
-  function passing(w: Wave, x: number, y: number, r: number, now: number, delay: Float64Array, perRing: number, rings: number, small: number) {
+  function passing(w: Wave, x: number, y: number, r: number, now: number, delay: Float64Array, perRing: number, rings: number, small: number, echo: number) {
     // 向きごとに分かれた、外へのびる舌。進むにつれて、少しずつ形が変わる
     const o = grainAt(w, x, y, r, small),
       reached = r * (1 + w.rough * grain[o]),
@@ -663,18 +718,23 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
       left = w.end - born;
     if (since <= 0 || left <= 0) return false;
     hit[0] = reached;
-    hit[2] = ringAt * 7;
+    hit[2] = ringAt * 9;
     // 振りの始まりと終わりは、ごく短くぼかす(次の波との境目に、段差ができないように)
     // 先端が通ったら、すぐ引く
     const hot = HOT * (1 + WIDEN * delay[ringAt] * STEP);
-    hit[1] = w.gain * w.strong * Math.min(1, since / JOIN) * Math.min(1, left / JOIN) * (since > hot ? Math.exp((hot - since) / COOL) : 1) * Math.max(0.04, 1 + w.tongue * grain[o + 1] * Math.min(1, r / small));
+    let high = since > hot ? Math.exp((hot - since) / COOL) : 1;
+    if (echo > 0 && w.gain === 1 && since > hot) {
+      const k = Math.cos(((since - hot * 0.5) * STEP * Math.PI * 2) / ECHO_EVERY);
+      if (k > 0) high = Math.max(high, echo * k * k * Math.max(0, 1 - (since * STEP) / ECHO_LAST));
+    }
+    hit[1] = w.gain * w.strong * Math.min(1, since / JOIN) * Math.min(1, left / JOIN) * high * Math.max(0.04, 1 + w.tongue * grain[o + 1] * Math.min(1, r / small));
     return true;
   }
 
   // 新しい山を立てる。中心から少しずらすので、振るたびに違う所が盛り上がる
   function raise(P: Person, d: { x: number; y: number }) {
     const wild = Math.random() * Math.PI * 2;
-    P.mounds.push({ land: pickLand(P), rise: 0, tall: 0, was: 0, R: 1, x: 0, y: 0, long: 0, axis: 0, twist: 0, dx: d.x * SCATTER[0] + Math.cos(wild) * SCATTER[1], dy: d.y * SCATTER[0] + Math.sin(wild) * SCATTER[1] });
+    P.mounds.push({ land: pickLand(P), rise: 0, tall: 0, was: 0, R: 1, x: 0, y: 0, long: 0, axis: 0, twist: 0, lean: P.lean, dx: d.x * SCATTER[0] + Math.cos(wild) * SCATTER[1], dy: d.y * SCATTER[0] + Math.sin(wild) * SCATTER[1] });
     P.renewed = 0;
   }
   // ひと振りの始まりを見つけて、新しい山を生む: 止まっていた手が動いたとき、または、振りが折り返したとき
@@ -707,7 +767,7 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     const wide = mix(...SIZE, 0.5) * small; // ずれる幅は、振りの強さで変えない(山が横すべりしないように)
     now.x = clamp(P.at.x + now.dx * wide, -worldW * 0.48, worldW * 0.48);
     now.y = clamp(P.at.y + now.dy * wide * SQUASH, FLOOR_Y + 0.4, 3.8);
-    now.long = Math.min(1, Math.hypot(...P.along) * 2.5);
+    now.long = Math.min(1, Math.hypot(...P.along) * 2.5) * mix(1, 0.5, P.crowd); // 大勢のときは、広がりすぎて重くならないように
     now.axis = Math.atan2(P.along[1], P.along[0]) / 2;
     now.twist = P.angle.twist;
     // 盛り上がるときと、振っている間ずっと、いまの山のふもとから粒が出る
@@ -730,12 +790,18 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     P.arm -= P.spin[2] * ARM_TURN * dt;
     P.spun = Math.hypot(...P.spin) > 0.02 ? 0 : P.spun + dt;
     const [x, y, z] = P.v,
-      s = clamp01(Math.hypot(x, y, z));
+      s = clamp01(Math.hypot(x, y, z)),
+      force = Math.max(s, TURN_RISE * clamp01(Math.hypot(...P.spin)));
     P.still = Math.hypot(...P.want) < START && Math.hypot(...P.wantSpin) < START ? P.still + dt : 0;
-    P.power += (s - P.power) * ease(dt, s > P.power ? GROW : CALM);
+    P.power += (force - P.power) * ease(dt, force > P.power ? GROW : CALM);
     const on = !P.gone && P.still < HOLD;
     P.glow += ((on ? 1 : 0) - P.glow) * ease(dt, on ? GROW : FADE);
     for (const key of ANGLES) P.angle[key] += (P.tilt[key] - P.angle[key]) * ease(dt, 0.04);
+    // いちばん近い回り方で、向きを追いかける
+    const same = P.facing.reduce((sum, n, i) => sum + n * P.wantFacing[i], 0) < 0 ? -1 : 1, turned = P.facing.map((n, i) => n + (P.wantFacing[i] * same - n) * ease(dt, 0.03)), whole = Math.hypot(...turned) || 1;
+    P.facing = turned.map((n) => n / whole);
+    P.lean.x = -P.angle.roll; // 右が下 = 右側が沈む
+    P.lean.y = -P.angle.pitch;
     const fresh = ease(dt, 0.12) * Math.min(1, s * 2);
     P.along[0] += (x * x - y * y - P.along[0]) * fresh;
     P.along[1] += (2 * x * y - P.along[1]) * fresh;
@@ -763,6 +829,9 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     for (let j = Math.max(0, P.step + 1, last - STEPS + 1); j <= last; j++) {
       P.past[(j % STEPS) * 2] = x;
       P.past[(j % STEPS) * 2 + 1] = y;
+      P.leans[(j % STEPS) * 2] = P.lean.x;
+      P.leans[(j % STEPS) * 2 + 1] = P.lean.y;
+      P.facings.set(P.facing, (j % STEPS) * 4);
       P.turns.set([P.spin[0], P.spin[1], P.spin[2], P.arm], (j % STEPS) * 4);
     }
     P.step = last - 1; // 次の目盛りは、着くまで書き直す
@@ -771,7 +840,7 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
   // 中心からの距離ごとの、波と波頭の強さの表。距離 r には、r だけ走ってくる前の手の動きが届いている。
   // 場所ごとに計算すると、大勢のときに重いので、1 人につき 1 回だけ、距離の分だけ計算しておく
   const RINGS = 320,
-    ring = new Float32Array((RINGS + 1) * 7); // 波 x, y / 波頭の向き x, y / 渦の強さ、渦の腕の角度 cos, sin
+    ring = new Float32Array((RINGS + 1) * 9); // 波 x, y / 波頭の向き x, y / 渦の強さ、渦の腕の角度 cos, sin / 傾き x, y
   // 山のふもとから外へ、どれだけ離れているか(ふもとの内側は 0。境目はなめらか)。small = 大勢のとき、山と一緒に縮む割合
   const SOFT = 0.3;
   const outside = (r: number, small: number) => SOFT * small * Math.log((1 + Math.exp((r / small - START_R) / SOFT)) / (1 + Math.exp(-START_R / SOFT)));
@@ -808,7 +877,7 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
         out = outside(r, small),
         end = clamp01((1 - r / limit) / 0.35), // 大勢のときだけ、途中で消える
         edge = Math.min(1, r / (START_R * small)) * end, // 山の中では控えめに(山がぐらぐらしないように)
-        o = k * 7;
+        o = k * 9;
       // 波: 手が動いた側が持ち上がり、反対側が沈む。それが中心から外へ走っていく
       let ago = (waveDelay[k] = travel(out, waveArrival, runs)),
         back = now - ago;
@@ -821,6 +890,10 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
           k1 = ((waveHigh * edge) / Math.sqrt(1 + out / reach)) / ((r + 0.6 * small) * Math.pow(Math.max(0.02, Math.hypot(vx, vy)), 0.35)); // 立ち上がりを鋭く
         ring[o] = vx * k1;
         ring[o + 1] = vy * k1;
+        // 傾き: 片側が持ち上がり、反対側が沈む。そこを走っている波が生まれたときの傾きのまま
+        const k2 = (LEAN * mix(1, 0.5, P.crowd) * edge) / Math.pow(1 + out / reach, LEAN_FAR) / (r + 0.6 * small);
+        ring[o + 7] = mix(P.leans[a], P.leans[b], back - n) * k2;
+        ring[o + 8] = mix(P.leans[a + 1], P.leans[b + 1], back - n) * k2;
       }
       if (!crests) continue;
       // 波頭: 回した瞬間の速さと向きのまま、外へ飛んでいく。ひねりは、回りながら水をまくように、渦の腕になる
@@ -857,9 +930,62 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     tint[o + 2] += color.b * k;
     tint[o + 3] += k;
   }
+  // 大地を 3D で回す。中心からの距離ごとに、そこへ届いている手首の向きで回す
+  const TURN_RINGS = 28, wheel = new Float32Array((TURN_RINGS + 2) * 10); // 回した後の、右・奥・上の向き(3 × 3)と、明るさ
+  function stampTurn(P: Person) {
+    const wide = mix(...TURN_WIDE, P.crowd), now = P.clock / STEP, color = toneColors[P.tone];
+    let most = 0;
+    for (let k = 0; k <= TURN_RINGS + 1; k++) {
+      const share = Math.min(1, k / TURN_RINGS), out = clamp01((1 - share) / (1 - TURN_CORE)), back = Math.max(0, now - Math.min(STEPS - 3, travel(share * wide, waveArrival, runSmall(P)) * TURN_LATE)),
+        n = Math.floor(back), a = (n % STEPS) * 4, b = ((n + 1) % STEPS) * 4, F = P.facings, part = back - n, q3 = mix(F[a + 3], F[b + 3], part), side = q3 < 0 ? -1 : 1,
+        qx = mix(F[a], F[b], part) * side, qy = mix(F[a + 1], F[b + 1], part) * side, qz = mix(F[a + 2], F[b + 2], part) * side,
+        sin = Math.sqrt(qx * qx + qy * qy + qz * qz), one = sin > 1e-5 ? 1 / sin : 0, x = qx * one, y = qy * one, z = qz * one, asked = 2 * Math.atan2(sin, Math.abs(q3)) * mix(1, TURN_AWAY, clamp01(-x)), full = out * out * (3 - 2 * out) * P.glow,
+        angle = (asked / (1 + (asked / TURN_FULL) ** 4) ** 0.25) * full, c = Math.cos(angle), s = Math.sin(angle), t = 1 - c;
+      const o = k * 10;
+      wheel[o] = t * x * x + c;
+      wheel[o + 1] = t * x * y - s * z;
+      wheel[o + 2] = t * x * z + s * y;
+      wheel[o + 3] = t * x * y + s * z;
+      wheel[o + 4] = t * y * y + c;
+      wheel[o + 5] = t * y * z - s * x;
+      wheel[o + 6] = t * x * z - s * y;
+      wheel[o + 7] = t * y * z + s * x;
+      wheel[o + 8] = t * z * z + c;
+      wheel[o + 9] = full * clamp01(asked / 0.6);
+      most = Math.max(most, angle);
+    }
+    if (most < 0.01) return;
+    const dx = (worldW * 1.1) / TURN_W, dy = SPAN / TURN_H, { x: cx, y: cy } = P.at,
+      x0 = Math.max(0, Math.ceil((cx - wide + worldW * 0.55) / dx - 0.5)), x1 = Math.min(TURN_W - 1, Math.floor((cx + wide + worldW * 0.55) / dx - 0.5)),
+      y0 = Math.max(0, Math.ceil((cy - wide * SQUASH - FLOOR_Y) / dy - 0.5)), y1 = Math.min(TURN_H - 1, Math.floor((cy + wide * SQUASH - FLOOR_Y) / dy - 0.5));
+    const at = (o: number, i: number, k: number) => wheel[o + i] + (wheel[o + 10 + i] - wheel[o + i]) * k;
+    for (let j = y0; j <= y1; j++) {
+      const y = (FLOOR_Y + (j + 0.5) * dy - cy) / SQUASH;
+      for (let i = x0; i <= x1; i++) {
+        const x = (i + 0.5) * dx - worldW * 0.55 - cx, r = (Math.sqrt(x * x + y * y) / wide) * TURN_RINGS;
+        if (r >= TURN_RINGS) continue;
+        const w = (r | 0) * 10, k = r - (r | 0), o = (j * TURN_W + i) * 4, lit = at(w, 9, k);
+        turnMap.now[o] += (at(w, 0, k) - 1) * x + at(w, 1, k) * y;
+        turnMap.now[o + 1] += at(w, 3, k) * x + (at(w, 4, k) - 1) * y;
+        turnMap.now[o + 2] += at(w, 6, k) * x + at(w, 7, k) * y;
+        turnMap.now[o + 3] = Math.max(turnMap.now[o + 3], lit);
+        uprightMap.now[o] += at(w, 2, k);
+        uprightMap.now[o + 1] += at(w, 5, k);
+        uprightMap.now[o + 2] += at(w, 8, k) - 1;
+        const m = (j * 2 * MAP_W + i * 2) * 4;
+        const much = lit * 0.4, red = color.r * much, green = color.g * much, blue = color.b * much;
+        if (much < 0.02) continue;
+        for (let p = m; p <= m + MAP_W * 4; p += MAP_W * 4) {
+          tint[p] += red; tint[p + 1] += green; tint[p + 2] += blue; tint[p + 3] += much;
+          tint[p + 4] += red; tint[p + 5] += green; tint[p + 6] += blue; tint[p + 7] += much;
+        }
+      }
+    }
+  }
   // その人の山と波を、地図に足す
   function stamp(P: Person) {
     const color = toneColors[P.tone];
+    stampTurn(P);
     for (const M of P.mounds) stampMound(M, color);
     const small = mix(1, SMALL, P.crowd),
       reach = REACH * mix(1, 0.2, P.crowd),
@@ -877,12 +1003,14 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
       perRing = rings / far,
       dx = (worldW * 1.1) / MAP_W,
       dy = SPAN / MAP_H,
-      gone = HOT * (1 + WIDEN * Math.min(waveDelay[rings], STEPS) * STEP) + COOL * 3.5; // 先端が通って、平らに戻るまで
+      gone = HOT * (1 + WIDEN * Math.min(waveDelay[rings], STEPS) * STEP) + COOL * 3.5, // 先端が通って、平らに戻るまで
+      echo = ECHO * Math.max(0, 1 - 3 * P.crowd); // 大勢のときは、跡は出さない(4 人くらいから 0)
     // 波は 1 つずつ、生まれた場所を中心に広がる。先端が通っている輪の帯だけを見る(大勢でも軽いように)
     const each = (list: Wave[], delay: Float64Array, isCrest: boolean) => {
       for (const w of list) {
-        const age = now - w.at,
-          done = now - Math.min(w.end, w.at + gone); // これより早く届いた所は、もう通り過ぎた
+        const trace = isCrest ? 0 : echo,
+          age = now - w.at,
+          done = now - Math.min(w.end, w.at + (trace > 0 ? Math.max(gone, ECHO_LAST / STEP) : gone)); // これより早く届いた所は、もう通り過ぎた
         if (w.gain <= 0.1 || age <= 0 || done >= delay[rings]) continue;
         let a = 0,
           b = rings;
@@ -907,12 +1035,12 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
               continue;
             }
             const r = Math.sqrt(x * x + y * y);
-            if (!passing(w, x, y, r, now, delay, perRing, rings, rough)) continue;
+            if (!passing(w, x, y, r, now, delay, perRing, rings, rough, trace)) continue;
             const o = (j * MAP_W + i) * 4,
               c = hit[2],
               lift = hit[1];
             if (!isCrest) {
-              const high = ((ring[c] * x + ring[c + 1] * y) * (r > 0 ? hit[0] / r : 1)) * lift; // 表は、乱れを入れた距離での強さ
+              const high = (((ring[c] + ring[c + 7]) * x + (ring[c + 1] + ring[c + 8]) * y) * (r > 0 ? hit[0] / r : 1)) * lift; // 表は、乱れを入れた距離での強さ
               map[o + 1] += high;
               dye(o, Math.abs(high), color);
               continue;
@@ -949,19 +1077,21 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
   // cos と sin の表(0〜20 ラジアン)。場所ごとに計算すると重い
   const COS = Float32Array.from({ length: 2001 }, (_, i) => Math.cos(i / 100)),
     SIN = Float32Array.from({ length: 2001 }, (_, i) => Math.sin(i / 100));
-  function stampMound({ x: cx, y: cy, R, tall, long, axis, twist, land }: Mound, { r, g, b }: THREE.Color) {
+  function stampMound({ x: cx, y: cy, R, tall, long, axis, twist, land, lean }: Mound, { r, g, b }: THREE.Color) {
     const ax = Math.cos(axis),
       ay = Math.sin(axis),
       sx = 1 / (R * (1 + STRETCH * long)),
       sy = 1 / (R * (1 - STRETCH * 0.5 * long));
     const swirl = SPIRAL * Math.abs(twist),
       side = Math.sign(twist),
-      wind = 500 / R;
+      wind = 500 / R,
+      leanX = (lean.x * HILL_LEAN) / R,
+      leanY = (lean.y * HILL_LEAN) / R;
     // 見えないほど低いすそ野は、計算しない(沈みかけの山ほど、狭い範囲ですむ)
-    const end = Math.min(5, Math.log(Math.max(1.001, tall / 0.004)) / 1.1),
+    const end = Math.min(5, Math.log(Math.max(1.001, tall / 0.007)) / 1.1),
       wide = Math.sqrt(end * ((ax * ax) / (sx * sx) + (ay * ay) / (sy * sy))),
-      high = Math.sqrt(end * ((ay * ay) / (sx * sx) + (ax * ax) / (sy * sy)));
-    around({ x: cx, y: cy }, wide, high, (x, y, o) => {
+      deep = Math.sqrt(end * ((ay * ay) / (sx * sx) + (ax * ax) / (sy * sy)));
+    around({ x: cx, y: cy }, wide, deep, (x, y, o) => {
       const u = (x * ax + y * ay) * sx,
         v = (y * ax - x * ay) * sy,
         q = u * u + v * v;
@@ -973,6 +1103,8 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
           a = Math.min(2000, (Math.sqrt(rr) * wind) | 0);
         up *= 1 + (swirl * Math.min(1, q * 3) * (2 * x * y * COS[a] + (x * x - y * y) * side * SIN[a])) / rr;
       }
+      const high = 1 + leanX * x + leanY * y; // 傾きの、持ち上がる側が高い
+      up *= high < 0.04 ? 0.04 : high > 2.3 ? 2.3 : high;
       map[o] += tall * up;
       peaks[o + land] += tall * up;
       const k = tall * up;
@@ -1025,6 +1157,8 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     map.fill(0);
     peaks.fill(0);
     tint.fill(0);
+    turnMap.now.fill(0);
+    uprightMap.now.fill(0);
     for (const [id, P] of [...people]) {
       advance(P, dt, moving);
       if (P.glow < 0.004 && (P.gone || P.still >= HOLD)) people.delete(id);
@@ -1039,6 +1173,10 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
         peaksHalf[i + j] = k ? toHalf(k) : 0;
         tintHalf[i + j] = tint[i + j] ? toHalf(tint[i + j]) : 0;
       }
+    }
+    for (const m of [turnMap, uprightMap]) {
+      for (let i = 0; i < m.now.length; i++) m.half[i] = m.now[i] ? toHalf(m.now[i]) : 0;
+      m.tex.needsUpdate = true;
     }
     mapTex.needsUpdate = peaksTex.needsUpdate = tintTex.needsUpdate = true;
   }

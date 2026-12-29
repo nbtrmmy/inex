@@ -1,5 +1,6 @@
 import { io, type Socket } from 'socket.io-client';
 import { isHue, isId, type Draw, type PhoneToServer, type ServerToClient, type Shake, type Voice } from '../../shared/protocol.ts';
+import { createEar } from './ear.ts';
 import { createSwing, type Hand } from './motion.ts';
 import { createOutbox } from './outbox.ts';
 import { createPad } from './pad.ts';
@@ -31,6 +32,7 @@ socket.on('disconnect', updateStatus);
 // サーバーが割り当てた自分の色。スクリーン上の自分の筆先も同じ色で光る
 socket.on('assigned', ({ hue }) => {
   me.hue = hue;
+  pad.color(hue);
   sessionStorage.setItem('me', JSON.stringify(me));
   updateStatus();
 });
@@ -51,7 +53,7 @@ function sendVoice(voice: Voice) {
   heard = talking ? voice : null;
 }
 function sendShake(shake: Shake) {
-  outbox.add({ shake: Object.fromEntries(Object.entries(shake).map(([key, n]) => [key, round(n)])) as unknown as Shake });
+  outbox.add({ shake: Object.fromEntries(Object.entries(shake).map(([key, n]) => [key, Array.isArray(n) ? n.map(round) : round(n)])) as unknown as Shake });
 }
 function sendDraw(draw: Exclude<Draw, { type: 'clear' }>) {
   if (draw.type === 'end') pad.release();
@@ -78,7 +80,14 @@ async function startMicrophone() {
     const source = context.createMediaStreamSource(mic);
     const analyser = context.createAnalyser();
     analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.35; // 既定(0.8)では、前の音が残って、母音の変わり目が遅れる
     source.connect(analyser);
+    // 子音は短いので、短い区間を、ならさずに見る
+    const quick = context.createAnalyser();
+    quick.fftSize = 512;
+    quick.smoothingTimeConstant = 0;
+    source.connect(quick);
+    const quickSpectrum = new Float32Array(quick.frequencyBinCount), ear = createEar();
     const samples = new Float32Array(analyser.fftSize);
     const spectrum = new Float32Array(analyser.frequencyBinCount);
     const gate = createVoiceGate();
@@ -88,9 +97,11 @@ async function startMicrophone() {
     const meter = new URLSearchParams(location.search).get('mic') === '1' ? showMeter(mic) : null;
     function tick(now: number) {
       const voice = gate.step(now, readSamples, readSpectrum, context.sampleRate); // 声でない間は、何も返らない
-      if (voice) sendVoice(voice);
+      quick.getFloatFrequencyData(quickSpectrum);
+      ear.step(now, quickSpectrum, context.sampleRate, gate.state.noise, gate.state.open);
+      if (voice) sendVoice(voice.volume > 0 ? { ...voice, sound: ear.take() } : voice);
       if (!talking && performance.now() - stopped > NEXT_VOICE) { side = side === 1 ? -1 : 1; stopped = Infinity; }
-      pad.wave(readSamples(), heard, side, context.sampleRate);
+      pad.wave(readSamples(), heard && { ...heard, sound: ear.now() }, side);
       meter?.(gate.state, now);
       micFrame = requestAnimationFrame(tick);
     }

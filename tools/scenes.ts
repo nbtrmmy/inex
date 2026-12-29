@@ -1,5 +1,7 @@
 // 確認用の場面。スクリーン(/display?demo=1)のページの中で動く。サーバーは通らない
 //   1 人が描く: slow fast corner loop rest(止まる) release(止まってから離す) drop(下へ放つ) up(上へ放つ) back(自分の煙を通る)
+//   1 人が話す: vowelA vowelI vowelU vowelO(大きさと高さは同じで、声の形だけが違う)
+//   1 人が振る: tiltleft tiltright tiltaway(傾けたまま、左右に振る) turning(手首を返しながら振る) twist(ひねる) circle(回す)
 //   大勢      : drawN voiceN shakeN(N = 人数) mixN(4 割が描き、3 割が話し、3 割が振る) allN(全員が全部。最悪の場合)。idle = 誰もいない
 //   山を動かす: tilt(速く) lean(ゆっくり)。はじめに 1 回振ってから、スマホを左右に傾ける
 export function playScene(scene: string) {
@@ -42,6 +44,37 @@ export function playScene(scene: string) {
         q = t % 2.4 < 0.16 ? sin((t % 2.4) * 19.6) * 0.3 : 0; // 山が沈まないように、ときどき軽く振る
       inex.hearShake('p0', 0.6, { strength: q, x: q, y: 0, z: 0, roll: sin(t * (scene === 'tilt' ? 5 : 1)), pitch: 0, twist: 0 });
     }, 24);
+    return;
+  }
+
+  // 口の形(共鳴する高さ)が違うと、声の波形が変わる
+  const formants: Record<string, number[]> = { vowelA: [780, 1200], vowelI: [300, 2300], vowelU: [330, 1300], vowelO: [500, 850] };
+  if (formants[scene]) {
+    const hz = 170,
+      strength = (n: number) => formants[scene].reduce((sum, at) => sum + 1 / (1 + ((n * hz - at) / 110) ** 2), 0.12) / n,
+      raw = Array.from({ length: 32 }, (_, i) => Array.from({ length: 12 }, (_, n) => strength(n + 1) * sin(((n + 1) * i * Math.PI) / 8 + 0.35 * n)).reduce((a, b) => a + b)),
+      top = max(...raw.map(abs));
+    setInterval(() => inex.hearVoice('p0', 0.55, { volume: 0.5 + 0.06 * sin(clock() * 5), pitch: 0.33 + 0.02 * sin(clock() * 2), clarity: 0.95, brightness: 0.4, wave: raw.map((v) => v / top), side: 1 }), 33);
+    return;
+  }
+  const gestures: Record<string, (t: number, q: number) => number[]> = {
+    // [x, y, 右下がり, 奥へ, ひねり]
+    tiltleft: (_, q) => [0.8 * q, 0.15 * q, -0.75, 0, 0],
+    tiltright: (_, q) => [0.8 * q, 0.15 * q, 0.75, 0, 0],
+    tiltaway: (_, q) => [0.8 * q, 0, 0, 0.75, 0],
+    turning: (t, q) => [0.8 * q, 0.2 * q, 0.8 * sin(t * 4), 0.6 * cos(t * 4), 0],
+    twist: (t) => [0.05, 0, 0, 0, 0.8 * sin(t * 9)],
+    circle: (t) => [0.8 * cos(t * 9), 0.8 * sin(t * 9), 0.3 * cos(t * 9), 0.3 * sin(t * 9), 0],
+  };
+  if (gestures[scene]) {
+    const move = (t: number) => gestures[scene](t, cos(6.28 * 2.2 * t));
+    setInterval(() => {
+      const t = clock(),
+        [x, y, roll, pitch, twist] = move(t),
+        soon = move(t + 0.01),
+        speed = [2, 3, 4].map((i) => max(-1, min(1, (soon[i] - move(t)[i]) * 7.5)));
+      inex.hearShake('p0', 0.08, { strength: min(1, Math.hypot(x, y)), x, y, z: 0, roll, pitch, twist, rollSpeed: speed[0], pitchSpeed: speed[1], twistSpeed: speed[2] });
+    }, 32);
     return;
   }
 
