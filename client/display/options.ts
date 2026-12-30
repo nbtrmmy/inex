@@ -14,6 +14,7 @@ export const options = {
   voice: on('voice'),
   shake: on('shake'),
   sound: on('sound'), // 音。重さを比べるとき用
+  ambient: on('ambient'), // 環境音。?ambient=0 で、ない状態と聞き比べる
   engrave: on('engrave'), // 刻まれた線
   headGrains: number('headn', 26000), // 描く頭 1 つの粒の数
   keys: query.get('keys') === '1', // スペースキーを声に使う
