@@ -3,7 +3,7 @@ import type { Shake } from '../../shared/protocol.ts';
 import { createSpray, makeJets, type Jet, type Run } from './shake-spray.ts';
 import type { Quake, Sound } from './sound.ts';
 import { toneColors, toneOf } from './tones.ts';
-import { GROUND, HEIGHT, PLACE, gridOf } from './ground.ts';
+import { DENTS, GROUND, HEIGHT, PLACE, gridOf } from './ground.ts';
 import { FLOOR_Y, PLANE, PROJECT, WORLD_H, distanceAt, distanceOf, clamp, clamp01, f, footAt, mix, rowOf, scaleAt, sizeAt, smooth } from './world.ts';
 
 // 振りの表現: 画面いっぱいに敷きつめた粒の大地。振ると、そこが一気に隆起して山になり、ひと振りごとに波が大地を走る。
@@ -34,7 +34,8 @@ const SCATTER = [0.5, 0] as const; // 新しい山が、手の場所からずれ
 const SIZE = [2.0, 4.1] as const; // 山の広がり(半径)[弱い, 強い]
 const STRETCH = 0.6; // 振った向きへ、山が長くなる割合
 const MOVE = 0.31; // 傾けたとき、山が横へ動く幅(画面の幅に対する割合)
-const PLACES = [0.8, 3.6] as const; // 山が立てる、いちばん手前と、いちばん奥。スマホを立てて振ると手前、寝かせて振ると奥(重力で決まる。motion.ts の away)
+const MOVE_EDGE = 0.13; // いっぱいまで傾けたときだけ、さらに足す幅。画面の端まで届く(真ん中のあたりの動き方は変わらない)
+const PLACES = [0.8, 4.2] as const; // 山が立てる、いちばん手前と、いちばん奥。スマホを立てて振ると手前、寝かせて振ると奥(重力で決まる。motion.ts の away)
 const APART = 0.6; // 大勢のとき、同じ角度でも、人ごとに前後へずれる幅(重なって 1 つの山にならないように)
 const FOLLOW = 0.07; // 傾きについていく速さ(秒)。動くのは、いま振っている山だけ
 const SPIRAL = 1; // ひねったとき、尾根が渦を巻く強さ
@@ -45,13 +46,14 @@ const TURN_WIDE = [7.8, 2.1] as const; // 回る範囲の半径 [1 人, 大勢]
 const TURN_CORE = 0.35; // そのうち、手首の向きそのままに回る所の割合。外は、だんだん平らな大地へつながる
 const TURN_LATE = 2; // 外側の遅れ(走る波が届く時間の何倍か)。大きいほど、よくねじれる
 const TURN_FULL = 1.15; // いちばん大きい角度(ラジアン)。これより立てると、板が真横から見えて、粒が消える
-const TURN_AWAY = 0.5; // 奥へ倒すときは、角度をこの割合まで抑える(斜め上から見ているので、すぐ真横になってしまう)
+const TURN_AWAY = 0.12; // 奥へ倒すときは、角度をこの割合まで抑える。大きいと、板の手前が持ち上がり、奥が沈んで、奥の山を打ち消す
 const TURN_LIGHT = 1.0; // 回っている大地の明るさ
 const TURN_W = 96, TURN_H = 56; // 地図(MAP)のちょうど半分
 // 走る波にも、傾きが残る。右へ傾けると、右側が沈み、左側が持ち上がる
 const LEAN = 1.6; // 走る波の、持ち上がる側の高さ。波は、生まれた瞬間の傾きのまま走るので、手首を返しながら振ると、波がねじれる
 const LEAN_FAR = 0.25; // 遠くまで走る間の、傾きの減り方(0 = 減らない)
 const HILL_LEAN = 0.5; // 山が、いまの傾きにつれて片側へ高くなる割合
+const LEAN_AWAY = 0.12; // 奥へ倒したときの、山と波の傾きの割合(大きいと、手前が持ち上がって、奥が沈む)
 const ECHO = 0.45; // 波のうしろに続く、手の動きの跡(手元の輪の列)の高さ。0 = なし
 const ECHO_EVERY = 0.07; // その間隔(秒)
 const ECHO_LAST = 0.32; // 続く長さ(秒)。長いと、波が重なってごちゃつく
@@ -77,12 +79,15 @@ const TONGUES = 1.8; // 舌の細かさ(大きいほど、細かく分かれる)
 const RIDGE_LIGHT = 2.6; // 山の尾根の光。描いた線や声の縁と並んでも、負けないように
 const WAVE_LIGHT = 1.5; // 走る波の、先端の光
 const CREST_LIGHT = 1.1; // 波頭そのものの明るさ(影の側へ飛んでも見えるように)
-const FAR_GRAIN = 1.5; // 奥の山の粒を、どれだけ大きくするか
-const FAR_MOST = 0.62; // 奥の山の、1 粒の明るさの上限
+const FAR_GRAIN = 2.2; // 奥の山の粒を、どれだけ大きくするか
+const FAR_MOST = 0.8; // 奥の山の、1 粒の明るさの上限
+const FAR_FILL = 0.34; // 奥の山の、影の側にも残す明るさ(山が 1 つのかたまりに見えるように)
 const FAR_LIGHT = 1.6; // 遠くで盛り上がった所に、どれだけ光を足すか(奥へ倒した人の山も、色が見えるように)
 const REST = 0.3; // 誰も振っていないときの、粒の明るさ
 const GAIN = 3.8; // 隆起した所の明るさ
 const GLOW_MAX = 1.15; // 1 粒の明るさの上限。1 を超えた分だけ、にじんで光る。大きいと、振りの光だけが目立ちすぎる
+const DENT_LIGHT = 2.3; // 水面の谷の壁の明るさ
+const DENT_TONE = 0.7; // 谷の壁の、落とした人の色の濃さ
 const HUSH = 1.5; // 描いている先端のまわりで、大地が沈む半径(描いた粒に場所をゆずる)
 const HUSH_DARK = 0.45; // そのとき暗くなる割合。大きいと、暗い円が追いかけてくるように見える
 const HUSH_ROUGH = 0.6; // その縁の乱れ(0 = きれいな円)
@@ -194,16 +199,25 @@ const VERT = /* glsl */ `
     vA *= 1.0 - ${f(CUT_DARK)} * smoothstep(0.35, 0.9, deep);
     vA += ${f(CUT_LIGHT)} * carved * (max(0.0, dot(wall, vec2(-0.55, 0.83))) + 0.35 * length(wall)) * mix(0.5, 1.0, smoothstep(1.2, 3.2, w.y));
     vA *= (0.55 + 0.9 * aSeed.x) * aSeed.w;
-    vA *= mix(${f(DROWNED)}, 1.0, smoothstep(-0.12, 0.03, w.z)); // 水の中は、暗い
+    vA *= mix(${f(DROWNED)}, 1.0, smoothstep(-0.12, 0.03, w.z) * (1.0 - dented)); // 水の中は、暗い
+    // 水面の谷: 向こう側の壁は明るく、手前の壁と底は暗い
+    vec3 fallen = dentTone;
+    if (dented > 0.0) {
+      vec2 down = vec2(dentAt(w.xy + vec2(0.12, 0.0)) - dent, dentAt(w.xy + vec2(0.0, 0.01)) - dent) / 0.12; // 奥行きは 0.01 × 遠さの単位(12)
+      vec3 face = normalize(vec3(down, 1.0));
+      float steep = min(1.0, length(down) * 1.2);
+      vA += ${f(DENT_LIGHT)} * dented * steep * (0.05 + pow(max(0.0, dot(face, normalize(vec3(0.45, -0.75, 0.35)))), 2.0)) * mix(1.0, 0.16, smoothstep(0.35, 2.1, dent)) * (0.55 + 0.9 * aSeed.x);
+    }
     if (uFlip > 0.5) vA *= step(0.0, w.z); // 水に映るのは、水の上に出ている所だけ
     vec4 tint = texture2D(uTint, cell(g)); // 盛り上げた人の色 × 高さ
     vTone = mix(vTone, tint.rgb / max(tint.a, 0.001) * ${f(TONE_GAIN)}, min(1.0, ${f(TONE_MIX)} + 0.2 * top * up) * smoothstep(0.02, 0.5, tint.a));
     vTone = mix(vTone, trail.rgb / max(trail.a, 0.001) * ${f(TONE_GAIN)}, max(min(0.9, trail.a * 1.6), ${f(CUT_TONE)} * min(1.0, 3.0 * length(wall)) * carved * step(0.002, trail.a)));
+    vTone = mix(vTone, fallen * ${f(TONE_GAIN)}, ${f(DENT_TONE)} * dented);
     float faraway = smoothstep(0.02, 0.4, tint.a) * smoothstep(1.5, 3.4, w.y); // 奥で盛り上がった山。粒が高く引き伸ばされてまばらになるので、大きくする
     float size = uPx * ${f(GRAIN_SIZE)} / w.y * (1.0 + ${f(FAR_GRAIN)} * faraway) * (0.9 + 0.2 * aSeed.z + 0.3 * up + 0.6 * trail.a + 0.9 * min(1.0, 2.0 * length(wall)) * carved);
     gl_PointSize = max(1.0, size);
     vA *= min(1.0, size) * mix(0.42, 1.0, smoothstep(0.55, 1.5, w.y)) * (1.0 + (1.1 + ${f(FAR_LIGHT)} * smoothstep(0.02, 0.5, tint.a)) * smoothstep(1.6, 4.0, w.y)); // 手前は粒が大きく重なるので抑え、奥は小さくて暗くなるので足す
-    vA = mix(vA, min(vA, ${f(FAR_MOST)}), faraway); // 明るすぎると、その人の色が白く飛ぶ
+    vA = mix(vA, clamp(vA * 1.5, ${f(FAR_FILL)} * smoothstep(0.03, 0.4, m.x) * (0.4 + 0.6 * aSeed.x), ${f(FAR_MOST)}), faraway); // 明るすぎると、その人の色が白く飛ぶ
     gl_Position = place(w, 1.0);
   }
 `;
@@ -390,7 +404,7 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     tex.needsUpdate = true;
   }
   let trailing = -1; // まだ光や溝が残っている秒数
-  const uniforms = { uEye: { value: new THREE.Vector2() }, uFlip: { value: 0 }, uPeaks: { value: peaksTex }, uLand: { value: landRT.texture }, uSeeds: { value: seeds }, uMap: { value: mapTex }, uW: { value: worldW }, uPx: { value: 200 }, uTint: { value: tintTex }, uTrail: { value: trailTex }, uCut: { value: cutTex }, uTurn: { value: turnMap.tex }, uUpright: { value: uprightMap.tex } };
+  const uniforms = { uDents: { value: Array.from({ length: DENTS }, () => new THREE.Vector4()) }, uDentTones: { value: Array.from({ length: DENTS }, () => new THREE.Color()) }, uDentN: { value: 0 }, uEye: { value: new THREE.Vector2() }, uFlip: { value: 0 }, uPeaks: { value: peaksTex }, uLand: { value: landRT.texture }, uSeeds: { value: seeds }, uMap: { value: mapTex }, uW: { value: worldW }, uPx: { value: 200 }, uTint: { value: tintTex }, uTrail: { value: trailTex }, uCut: { value: cutTex }, uTurn: { value: turnMap.tex }, uUpright: { value: uprightMap.tex } };
 
   // 粒: 手前から地平線まで、1 行おきに半分ずらして敷きつめる。ほんの少しだけばらす
   const spots = gridOf(ROWS, COLUMN, distanceOf),
@@ -804,7 +818,7 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     const same = P.facing.reduce((sum, n, i) => sum + n * P.wantFacing[i], 0) < 0 ? -1 : 1, turned = P.facing.map((n, i) => n + (P.wantFacing[i] * same - n) * ease(dt, 0.03)), whole = Math.hypot(...turned) || 1;
     P.facing = turned.map((n) => n / whole);
     P.lean.x = -P.angle.roll; // 右が下 = 右側が沈む
-    P.lean.y = -P.angle.pitch;
+    P.lean.y = -P.angle.pitch * (P.angle.pitch > 0 ? LEAN_AWAY : 1);
     const fresh = ease(dt, 0.12) * Math.min(1, s * 2);
     P.along[0] += (x * x - y * y - P.along[0]) * fresh;
     P.along[1] += (2 * x * y - P.along[1]) * fresh;
@@ -813,8 +827,9 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     // 角度 → 盛り上がる場所。前後は、いつでも手前の端から奥の端まで。左右は、大勢のときは、自分の場所のまわりだけを動く
     const range = mix(1, 0.22, P.crowd),
       to = {
-        x: clamp(P.home.x + P.angle.roll * MOVE * worldW * range, -worldW * 0.47, worldW * 0.47),
-        far: clamp(mix(Math.log(PLACES[0]), Math.log(PLACES[1]), (P.angle.away + 1) / 2) + clamp(Math.log(distanceAt(P.home.y, 0.9, 4) / 1.7), -1, 1) * APART * P.crowd, Math.log(PLACES[0]), Math.log(PLACES[1])),
+        x: clamp(P.home.x + (P.angle.roll * MOVE * range + P.angle.roll ** 3 * MOVE_EDGE * (1 - P.crowd)) * worldW, -worldW * 0.47, worldW * 0.47),
+        // 1 / 遠さ が、画面での高さ。描く線と同じく、角度に合わせて、画面の下から上まで同じ割合で動く
+        far: clamp(-Math.log(mix(1 / PLACES[0], 1 / PLACES[1], (P.angle.away + 1) / 2)) + clamp(Math.log(distanceAt(P.home.y, 0.9, 4) / 1.7), -1, 1) * APART * P.crowd, Math.log(PLACES[0]), Math.log(PLACES[1])),
       };
     if (P.fresh) P.at = { ...to };
     P.fresh = false;

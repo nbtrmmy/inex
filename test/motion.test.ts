@@ -111,7 +111,19 @@ test('front or back is decided by gravity alone, not by how the phone was held b
   for (const iphone of [false, true]) {
     const at = (degrees: number) => play(lean((degrees * Math.PI) / 180), t => [2 * Math.sin(t * Math.PI * 6), 0, 0], 1, { iphone }).at(-1)!.away;
     // 先に傾けてから振っても、その角度のまま
-    assert.ok(at(10) < -0.95 && at(80) > 0.95 && Math.abs(at(42.5)) < 0.05, `${at(10)} ${at(42.5)} ${at(80)}`);
-    assert.ok(at(30) < at(42.5) && at(42.5) < at(60));
+    assert.ok(at(10) < -0.95 && at(62) > 0.95 && Math.abs(at(37.5)) < 0.05, `${at(10)} ${at(37.5)} ${at(62)}`);
+    assert.ok(at(30) < at(37.5) && at(37.5) < at(50));
+  }
+});
+
+test('tipping the phone past flat keeps it at the back', () => {
+  for (const sign of [1, -1]) {
+    const swing = createSwing();
+    let r: Hand | null = null;
+    for (let i = 0; i < 240; i++) {
+      const degrees = 45 + Math.max(0, i - 30) * 0.6, a = (degrees * Math.PI) / 180; // 45 度から、ゆっくり 170 度まで
+      r = swing.step({ x: 0, y: 0, z: 0 }, { x: 0, y: sign * 9.81 * Math.cos(a), z: sign * 9.81 * Math.sin(a) }, 1 / 60);
+      if (degrees > 70) assert.ok(r!.away > 0.95, `${degrees}: ${r!.away}`);
+    }
   }
 });

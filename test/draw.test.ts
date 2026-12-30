@@ -165,3 +165,29 @@ test('a line thrown down still falls into the water, and cuts no groove on its w
   }
   assert.ok(low < -3.3, `${low}`);
 });
+
+test('a line thrown into the water opens a valley where it lands, deeper for a harder throw, and the water closes again', () => {
+  const landing = (step: number) => {
+    const { experience: e, scene, tick } = createScene(1780);
+    const { uDents, uDentN } = named(scene, 'floor')[0].material.uniforms;
+    let y = 0.2, seen = 0, at = 0;
+    e.hearDraw('a', undefined, { type: 'start', x: 0.5, y, ratio: 0.5 });
+    for (let i = 0; i < 20 && y < 0.95; i++) {
+      e.hearDraw('a', undefined, { type: 'move', x: 0.5, y: (y += step), ratio: 0.5 });
+      tick();
+    }
+    e.hearDraw('a', undefined, { type: 'end', x: 0.5, y, ratio: 0.5 });
+    for (let i = 0; i < 30; i++) {
+      tick();
+      if (uDentN.value && uDents.value[0].z > seen) [seen, at] = [uDents.value[0].z, uDents.value[0].x];
+    }
+    // 大地の粒も、同じ谷を読む
+    assert.equal(named(scene, 'shake')[0].children[1].material.uniforms.uDents.value, uDents.value);
+    for (let i = 0; i < 90; i++) tick();
+    assert.equal(uDentN.value, 0);
+    return { seen, at };
+  };
+  const soft = landing(0.055), hard = landing(0.14);
+  assert.ok(hard.seen > 0.4 && Math.abs(hard.at) < 1, JSON.stringify(hard));
+  assert.ok(hard.seen >= soft.seen, JSON.stringify([soft, hard]));
+});

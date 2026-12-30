@@ -78,6 +78,10 @@ export function playScene(scene: string) {
     tiltnear: (_, q) => [0.8 * q, 0, 0, -0.75, 0],
     front: (_, q) => [0.8 * q, 0.1 * q, 0, 0, 0],
     away: (_, q) => [0.8 * q, 0.1 * q, 0, 0, 0],
+    // 本物の手首と同じく、傾きも一緒に送る
+    tipaway: (_, q) => [0.8 * q, 0.1 * q, 0, 0.75, 0],
+    edgeleft: (_, q) => [0.8 * q, 0.1 * q, -1, 0, 0],
+    edgeright: (_, q) => [0.8 * q, 0.1 * q, 1, 0, 0],
     flat: (_, q) => [0.8 * q, 0.1 * q, 0, 0, 0],
     turning: (t, q) => [0.8 * q, 0.2 * q, 0.8 * sin(t * 4), 0.6 * cos(t * 4), 0],
     twist: (t) => [0.05, 0, 0, 0, 0.8 * sin(t * 9)],
@@ -90,7 +94,7 @@ export function playScene(scene: string) {
         [x, y, roll, pitch, twist] = move(t),
         soon = move(t + 0.01),
         speed = [2, 3, 4].map((i) => max(-1, min(1, (soon[i] - move(t)[i]) * 7.5)));
-      inex.hearShake('p0', 0.08, { strength: min(1, Math.hypot(x, y)), x, y, z: 0, roll, pitch, twist, away: { front: -1, away: 1 }[scene] ?? pitch, rollSpeed: speed[0], pitchSpeed: speed[1], twistSpeed: speed[2] });
+      inex.hearShake('p0', 0.08, { strength: min(1, Math.hypot(x, y)), x, y, z: 0, roll, pitch, twist, away: { front: -1, away: 1, tipaway: 1 }[scene] ?? pitch, rollSpeed: speed[0], pitchSpeed: speed[1], twistSpeed: speed[2] });
     }, 32);
     return;
   }

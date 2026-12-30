@@ -79,3 +79,17 @@ test('an upright phone raises the front mountains and a flat one the back, howev
     assert.ok(front < middle - 8 && middle < back - 8, `${people}: ${front} ${middle} ${back}`);
   }
 });
+
+test('tipping the phone away does not lift the ground in front of the back mountains', () => {
+  const { experience: e, scene, tick } = createScene(1780);
+  const { uTurn } = named(scene, 'shake')[0].children[1].material.uniforms;
+  let most = 0;
+  for (let i = 0; i < 40; i++) {
+    const half = (0.6 * Math.min(1, i / 10)) as number;
+    e.hearShake('a', undefined, { strength: 0.8, x: 0.8 * (i % 8 < 4 ? 1 : -1), y: 0, z: 0, roll: 0, pitch: 1, twist: 0, away: 1, facing: [-Math.sin(half), 0, 0, Math.cos(half)] });
+    tick();
+    const { data, width, height } = uTurn.value.image;
+    for (let o = 0; o < (width * height * 4) / 2; o += 4) most = Math.max(most, THREE.DataUtils.fromHalfFloat(data[o + 2])); // 地図の手前半分の、持ち上がり
+  }
+  assert.ok(most < 1, `${most}`);
+});

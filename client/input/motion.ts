@@ -14,7 +14,7 @@ const SETTLE = 0.04; // この速さで 0 に戻す(止めたあとに、逆向�
 export const GLOW = 2.5; // 手を止めてから、角度を伝え続ける秒数(shake-field.js の HOLD と合わせる)
 const ROLL = 0.75; // これだけ傾けたら、いっぱい(ラジアン。約 43 度)
 const PITCH = 0.7;
-const AWAY = [15, 70].map((n) => (n * Math.PI) / 180); // 立てた角度で手前の山、寝かせた角度で奥の山 [これ以下で、いちばん手前, これ以上で、いちばん奥](0 = 垂直に立てる, 90 度 = 画面を真上に向けて寝かせる)。実機で要調整
+const AWAY = [15, 60].map((n) => (n * Math.PI) / 180); // 立てた角度で手前の山、寝かせた角度で奥の山 [これ以下で、いちばん手前, これ以上で、いちばん奥](0 = 垂直に立てる, 90 度 = 画面を真上に向けて寝かせる。さらに向こうへ倒しても、奥のまま)。実機で要調整
 const AWAY_TIME = 0.06; // その角度をならす秒数(振りの揺れで、場所ががたつかないように)
 const TWIST = 1.1; // これだけひねったら、いっぱい
 const UNTWIST = 1.4; // ひねりがほどける時間(秒)
@@ -110,7 +110,9 @@ export function createSwing() {
     still = strength > 0 || pace > SPIN_WAKE ? 0 : still + dt;
     const awake = still < GLOW;
     neutral ??= lean;
-    leaning = leaning === null ? lean : leaning + (lean - leaning) * (1 - Math.exp(-dt / AWAY_TIME));
+    // lean は 90 度で折り返すので、寝かせた先まで倒すと、手前へ戻ってしまう。上の端が下を向いたら、90 度の先まで数える(横向きに持っても、とびとびにならない)
+    const over = Math.min(1, Math.max(0, -up[1] / (Math.hypot(up[0], up[1]) || 1))), tipped = lean + over * (Math.PI - 2 * lean);
+    leaning = leaning === null ? tipped : leaning + (tipped - leaning) * (1 - Math.exp(-dt / AWAY_TIME));
     if (!awake) neutral += (lean - neutral) * (1 - Math.exp(-dt / 0.3)); // 振っていない間に、その人の持ち方を覚える
     let spin = [0, 0, 0];
     if (rate) {

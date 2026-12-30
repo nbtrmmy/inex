@@ -56,7 +56,7 @@ export const footAt = (q: number) => HORIZON - EYE / q; // 遠さ q の水面が
 export const distanceAt = (y: number, low: number, high: number) => clamp(EYE / Math.max(0.01, HORIZON - y), low, high); // その逆
 // 遠くの山ほど、実物を少し大きくする。割り当てられた場所のちがいで、見える大きさが大きく変わらないように(1 = どこでも同じ大きさに見える)
 export const EVEN = 0.45;
-const FAR_BIG = [0.6, 1.5, 3.4] as const; // 奥では、さらに大きくする [足す割合, 始まる遠さ, 足しきる遠さ]。奥で振ったとき、山が空へ突き出るように
+const FAR_BIG = [0.7, 1.5, 4] as const; // 奥では、さらに大きくする [足す割合, 始まる遠さ, 足しきる遠さ]。奥で振ったとき、山が空へ突き出るように
 export const scaleAt = (q: number) => q ** EVEN * (1 + FAR_BIG[0] * smooth(clamp01((q - FAR_BIG[1]) / (FAR_BIG[2] - FAR_BIG[1]))));
 
 // 線や声を、面(遠さ 1)から離れた所に置いたときの、画面の場所。p = 横 X と、面の上での高さ y。q = 1 なら、そのまま。

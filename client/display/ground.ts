@@ -17,8 +17,41 @@ const FAR_ROCK = 0.085; // 地平線の起伏
 const CUT_DEEP = 0.6; // 描いた線の下の、溝の深さ
 const CUT_EDGE = 0.22; // 溝の両側の、盛り上がった縁の高さ
 
+// 水面の谷: 落ちた線が当たると、水が一気に沈んで谷になり、少しの間そのまま見えてから、閉じる
+export const DENTS = 12; // 同時に見える数
+export const DENT_LIFE = 2.2; // 消えるまでの秒数
+const DENT_DEEP = 2.7; // いちばん強く当たったときの深さ
+const DENT_WIDE = [1.2, 2.15] as const; // 半径 [弱い, 強い]
+const DENT_OPEN = 0.03; // 沈みきるまでの速さ(秒)
+const DENT_HOLD = [0.35, 1.5] as const; // 閉じ始める時刻と、閉じきる時刻(秒)
+const DENT_SWELL = 0.09; // 閉じたあと、行き過ぎて盛り上がる高さ(深さに対する割合)
+const DENT_LIP = 0.16; // ふちが押し上げられる高さ(同じ)
+
 export const GROUND = /* glsl */ `
   ${PROJECT}
+  uniform vec4 uDents[${DENTS}]; // 横 X, 当たってからの秒数, 強さ(0 = なし), 形の種
+  uniform vec3 uDentTones[${DENTS}]; // 落とした人の色
+  uniform int uDentN;
+  vec3 dentTone;
+  // 水面が、どれだけ沈んでいるか(負 = 盛り上がっている)
+  float dentAt(vec2 g) {
+    float deep = 0.0, best = 0.0;
+    for (int i = 0; i < uDentN; i++) {
+      vec4 d = uDents[i];
+      vec2 at = vec2(g.x - d.x, (g.y - 1.0) * ${f(PLANE)});
+      float wide = mix(${f(DENT_WIDE[0])}, ${f(DENT_WIDE[1])}, d.z) * (0.75 + 0.25 * (1.0 - exp(-d.y * 9.0))), r = length(at) / wide;
+      if (r > 2.2) continue;
+      float a = atan(at.y, at.x);
+      r *= 1.0 + 0.1 * sin(a * 3.0 + d.w * 40.0) + 0.06 * sin(a * 5.0 - d.w * 70.0) + 0.035 * sin(a * 11.0 + d.w * 20.0); // きれいな円にしない
+      float shut = smoothstep(${f(DENT_HOLD[0])}, ${f(DENT_HOLD[1])}, d.y), open = (1.0 - exp(-d.y / ${f(DENT_OPEN)})) * (1.0 - shut);
+      float bowl = 1.0 - smoothstep(0.0, 1.0, r), lip = exp(-pow((r - 1.12) / 0.2, 2.0));
+      float swell = sin(clamp((d.y - 1.1) / ${f(DENT_LIFE - 1.1)}, 0.0, 1.0) * 3.14159);
+      float one = ${f(DENT_DEEP)} * d.z * (open * (bowl - ${f(DENT_LIP)} * lip) - ${f(DENT_SWELL)} * swell * exp(-r * r * 1.6));
+      deep += one;
+      if (abs(one) > best) { best = abs(one); dentTone = uDentTones[i]; }
+    }
+    return deep;
+  }
   uniform sampler2D uCut, uTrail; // 描いた線の [溝, 光]。画面の座標で持つので、山の上でも、線の真下に来る
   uniform sampler2D uMap, uPeaks, uLand, uTint; // uPeaks = どの地形が、どれだけ盛り上がっているか
   uniform sampler2D uTurn, uUpright; // 大地が 3D で回った分 [右へ, 奥へ, 上へ, 明るさ] / 上だった向きが、どれだけ動いたか
@@ -67,6 +100,7 @@ export const GROUND = /* glsl */ `
   vec2 onScreen(vec2 at) { return vec2(at.x / uW + 0.5, (at.y - ${f(FLOOR_Y)}) * ${f(1 / (WORLD_H / 2 - FLOOR_Y))}); }
   float cutAt(vec2 at) { return texture2D(uCut, onScreen(at)).r; }
   vec2 spot = vec2(0.0); // いま調べた所が、溝を彫る前に、画面のどこに見えるか
+  float dent = 0.0, dented = 0.0; // 谷の深さと、粒が水面に乗っている割合
   float carved = 0.0; // そこに溝を彫れるか(水の上だけ)
   // 大地の場所と高さ → 空間の中の場所。手首の向きで、大地ごと回る
   vec3 raise(vec2 g, float h) {
@@ -78,7 +112,11 @@ export const GROUND = /* glsl */ `
     vec3 w = vec3(g.x + to.x, max(0.36, g.y + to.y * ${f(1 / PLANE)}), to.z);
     // 線の形の溝。両側の縁は、少し盛り上がる
     spot = seenFrom(w, 0.0);
-    carved = smoothstep(0.02, 0.3, w.z);
+    // 水の中の粒は、谷では水面に乗って、谷の壁になる
+    dent = dentAt(vec2(w.x, w.y));
+    dented = smoothstep(0.02, 0.2, abs(dent)) * smoothstep(0.25, 0.0, w.z);
+    w.z = mix(w.z, -dent, dented);
+    carved = smoothstep(0.02, 0.3, w.z) * (1.0 - dented);
     float deep = cutAt(spot);
     w.z += carved * (${f(CUT_EDGE)} * smoothstep(0.02, 0.2, deep) * (1.0 - smoothstep(0.2, 0.5, deep)) - ${f(CUT_DEEP)} * smoothstep(0.25, 0.9, deep));
     return w;

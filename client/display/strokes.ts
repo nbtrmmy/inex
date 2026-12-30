@@ -1033,7 +1033,7 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
         done: 0,
       });
     }
-    floor.ripple(s.pos.x, (0.45 + 0.7 * imp) * Math.min(1, k + 0.3));
+    floor.hit(s.pos.x, (0.45 + 0.55 * imp) * (k >= 0.6 ? 1 : 0.45), s.glow);
     smoke.shock(s.pos.x, (0.4 + 0.9 * imp) * k);
     if (k >= 0.6) {
       bursts.push({ x: s.pos.x, y: FLOOR_Y, tone: s.tone, age: 0, s: 0.5 + imp });
