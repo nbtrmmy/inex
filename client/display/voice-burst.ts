@@ -3,7 +3,7 @@ import type { Voice } from '../../shared/protocol.ts';
 import type { Singing } from './sound.ts';
 import { toneOf, toneTex } from './tones.ts';
 import { FLOOR_Y, STAND, clamp01, f, mix, smooth } from './world.ts';
-import { AIM, BANDS, CLIMB, FAR_BIG, NEAR_BIG, OUTLINE_GLSL, bandsOfWave, lumpOf, nextTurn, paceAt } from '../../shared/voice-shape.ts';
+import { AIM, BANDS, CLIMB, FACE, FACE_LIFT, FACE_TO, FAR_BIG, NEAR_BIG, OUTLINE_GLSL, bandsOfWave, lumpOf, nextTurn, paceAt } from '../../shared/voice-shape.ts';
 
 // 声の波。声が画面の外から流れ込み、伸びていく粒の立体を「生み出す」(もとからある形を動かすのではない)
 //  - 奥行き     : 画面の端の手前から入り、太い波のまま横切りながら、反対側の奥、地平線の上の空へ斜めに流れる。大きな声ほど、遠くまで届く
@@ -122,6 +122,12 @@ const STALE = 0.3; // この秒数、声が届かなければ止まったとみ�
 // 奥行きの道のり(NEAR_BIG, FAR_BIG, AIM, CLIMB)は、スマホと同じもの(shared/voice-shape.ts)
 const EASE_REACH = 5; // 届く遠さが、声の大きさを追いかける速さ(速いと、波の先が前後にがたつく)
 const SLANT = 0.4; // 波の厚みが、進む向きの斜めに合わせて、横へずれる割合
+const FACE_SLANT = 0.62; // 手前側で、筒の口がこちらを向く度合い(1 = 断面が、ほぼ丸く見えるが、前と後ろの筋が混ざってぼやける)
+const FACE_HIDE = 0.8; // 手前側で、裏側をさらに暗くする度合い(手前の面の筋が、はっきり見えるように)
+const FACE_BODY = 3.4; // 太くするのは、波の中心からこのくらいまで
+const FACE_GRAIN = 0.35; // 太く見える所の粒を、そのぶん細かくする度合い
+const FACE_EVEN = 1.7; // 広がった面で、粒がまばらに暗くならないように足す明るさ
+const FACE_CROWD = 0.25; // 大勢のとき、手前の太さを増す割合(1 人のときに対して。全員同じ)
 const THICK = 0.06; // 波の厚みの手前側と奥側の、大きさの差
 const FRAY = 1.1; // 溶けるとき、粒がまわりへほどける広さ。小さいと、先が槍のようにとがる
 const EVEN_FAR = 0.65; // 遠くで集まった粒を、どれだけ暗くするか(大きいほど暗い)
@@ -209,18 +215,28 @@ const VERT = /* glsl */ `
   vec4 info(int i) { return texelFetch(uTable, ivec2(${STEPS * CELLS} + i, row), 0); }
   ${STAND}
   float big; // いま置いた粒の、遠さによる大きさ
+  float wider = 1.0; // 手前側で、こちらを向いて太く見える倍率
+  vec2 wayAt(float k) { // [大きさ, 画面の上で進んだ割合]
+    float end = info(${4 + PULSES}).z, here = ${f(NEAR_BIG)} * pow(end / ${f(NEAR_BIG)}, k);
+    return vec2(here, (${f(NEAR_BIG)} - here) / (${f(NEAR_BIG)} - end));
+  }
+  float facingAt(float gone) { return (1.0 - smoothstep(${f(FACE_TO[0])}, ${f(FACE_TO[1])}, gone)) * info(${4 + PULSES}).w; }
   // 波の中の場所(道のりの向き x, 高さ y, 波の中での手前 z)→ 画面の場所
   vec2 seen(vec3 p) {
     float k = clamp((p.x / uW + 0.52) / 1.05, -0.1, 1.1);
     // 道のりの上では、同じ割合ずつ小さくなる。そのとき画面では、大きさと場所がまっすぐ対応する(空間を、まっすぐ奥へ進むものと同じ)
-    float end = info(${4 + PULSES}).z, here = ${f(NEAR_BIG)} * pow(end / ${f(NEAR_BIG)}, k), gone = (${f(NEAR_BIG)} - here) / (${f(NEAR_BIG)} - end);
+    vec2 way = wayAt(k);
+    float here = way.x, gone = way.y, facing = facingAt(gone), mid = ${byPitch(CENTER_Y, 'tone')};
+    float out_ = length(vec2(p.y - mid, p.z)) * ${f(1 / FACE_BODY)}; // 波から離れて散った粒は、広げない(画面じゅうに散らばらないように)
+    wider = 1.0 + ${byPitch(FACE, 'tone')} * facing / (1.0 + out_ * out_ * out_ * out_);
     float x = mix(-0.52, mix(${f(AIM[0])}, ${f(AIM[1])}, fract(phase * 5.7)), gone) * uW;
     big = here * (1.0 + ${f(THICK)} * clamp(p.z, -4.0, 4.0));
-    return standAt(vec2(x / big + p.z * ${f(SLANT)}, p.y + ${byPitch(CLIMB, 'tone')} * gone / big), 1.0 / big, uFlip);
+    float high = mid + (p.y - mid) * wider + (${byPitch(FACE_LIFT, 'tone')} * facing + ${byPitch(CLIMB, 'tone')} * gone) / big;
+    return standAt(vec2(x / big + p.z * wider * mix(${f(SLANT)}, ${f(FACE_SLANT)}, facing), high), 1.0 / big, uFlip);
   }
-  float grainAt() { return pow(big, ${f(GRAIN_FAR)}); } // 遠さによる、粒の大きさ
+  float grainAt() { return pow(big, ${f(GRAIN_FAR)}) * pow(wider, ${f(-FACE_GRAIN)}); } // 遠さによる、粒の大きさ
   // 遠くでは粒が集まるので、その分だけ暗くして、面の明るさをそろえる(白いかたまりにしない)
-  float evenAt() { return pow(min(big * ${f(1 / NEAR_BIG)}, 1.0), ${f(EVEN_FAR)}); }
+  float evenAt() { return pow(min(big * ${f(1 / NEAR_BIG)}, 1.0), ${f(EVEN_FAR)}) * pow(wider, ${f(FACE_EVEN)}); }
   vec3 fray(float s, vec3 rnd) { float k = smoothstep(${f(MELT - 0.1)}, 1.0, s); return rnd * length(rnd) * k * k * ${f(FRAY)}; }
   // 向こう側で溶ける: 粒ごとに、消える所が違う
   float melt(float s, float dice) { float last = mix(${f(MELT)}, 1.0, dice); return 1.0 - smoothstep(last - 0.08, last, s); }
@@ -284,6 +300,7 @@ const VERT = /* glsl */ `
     r *= 1.0 + ${f(VOICE_SHAPE)} * said * (up < 0.0 && said > 0.0 ? 0.6 : 1.0); // 下は、水面に切られるので控えめに
     // 画面の上の端で切れないように、山の高さをなめらかに抑える
     float room = max(1.2, ${f(VOICE_TOP)} - ${byPitch(CENTER_Y, 'tone')} - info(1).x + ${f(WILD_DROP)} * wild * puff);
+    room *= 1.0 - 0.3 * facingAt(wayAt(clamp(s, 0.0, 1.0)).y); // 手前側は太く見えるので、その分だけ低く
     r /= pow(1.0 + pow(r * max(up, 0.0) / room, 6.0), ${f(1 / 6)});
     float bend = curl * sin(3.14159 * (s * 1.5 + phase) - turned * 0.3) + (s - 0.5) * tilt
       + tip * ${byPitch(BEND, 'live')} * sin((b * ${f(BEND_RATE)} + phase) * 6.28318);
@@ -326,6 +343,7 @@ const VERT = /* glsl */ `
     // 濃い所と薄い所。流れと一緒に、縁に沿って動く
     float along1 = (s + info(${4 + PULSES}).x) * 6.28318, puffs = 0.5 + 0.28 * sin(along1 * 2.0 + phase * 7.0 + up) + 0.22 * sin(along1 * 5.0 - phase * 4.0 + up * 2.0);
     float deep = ${byPitch(RIM_DEEP, 'swell')} * (0.6 + 0.8 * puffs) * (1.0 + 0.6 * hit) * mix(0.6, 1.0, slim);
+    deep /= 1.0 + ${byPitch(FACE, 'tone')} * facingAt(wayAt(s).y); // 太く見える所でも、縁の線はくっきりしたまま
     deep *= (1.0 + 2.2 * sound.x) * (1.0 - 0.5 * sound.z);
     deep *= 1.0 + 0.9 * wild; // 激しい声では厚く、やわらかく(細いと、折れ線のように見える)
     // 縁にいちばん多く、外へ急に減る。内側へも少しにじませて、線に見えないようにする
@@ -416,7 +434,8 @@ const VERT = /* glsl */ `
     vec3 n = unit(cross(beside, solid(a + da, b - da, v, heard(b - da, 0), heard(b - da, 1).x) - q) * 100.0);
     vec3 rnd = fract(aSeed.wzw * vec3(91.7, 173.9, 317.3)) * 2.0 - 1.0;
 
-    vec3 p = q + rnd * dot(rnd, rnd) * (0.075 * (1.0 - 0.5 * own4.z) + 0.95 * loose * loose) * mix(0.45, 1.0, slim);
+    float facing = facingAt(wayAt(along(a)).y), tight = 1.0 / (1.0 + 1.6 * ${byPitch(FACE, 'tone')} * facing); // 太く見える所でも、散りは広げない(筋がぼやけないように)
+    vec3 p = q + rnd * dot(rnd, rnd) * (0.075 * (1.0 - 0.5 * own4.z) + 0.95 * loose * loose) * mix(0.45, 1.0, slim) * tight;
     p.y += ${byPitch(RISE, 'tone')} * (a + gone);
     p += stream(p) * (a * a * 0.13 + gone * (0.25 + 0.55 * gone)); // 流れながら、消えながら、ほどけていく
     p.yz += vec2(cos(turn0), sin(turn0)) * burstOut(gone, fract(aSeed.w * 61.0)) * 0.75; // 声の終わり: 大きいまま、外へ弾ける
@@ -426,7 +445,7 @@ const VERT = /* glsl */ `
 
     // 息の音: 面がほどけて、霧になる。弾ける音: 割れ目から、粒が飛ぶ
     float mist = fract(aSeed.z * 131.0), fly = step(0.5, fract(aSeed.w * 97.0)) * mist * mist;
-    p += (n + rnd * 0.8) * (${f(MIST)} * own4.x * mist * (0.35 + 0.65 * (1.0 - exp(-a * 5.0))) + ${f(CRACK[1])} * own4.y * fly * (1.0 - exp(-a * 7.0))) * mix(0.45, 1.0, slim);
+    p += (n + rnd * 0.8) * (${f(MIST)} * own4.x * mist * (0.35 + 0.65 * (1.0 - exp(-a * 5.0))) + ${f(CRACK[1])} * own4.y * fly * (1.0 - exp(-a * 7.0))) * mix(0.45, 1.0, slim) * tight;
 
     // 大きな声: 羽根の先の粒が、回る向きへ振り飛ばされる
     p += (away + n * 0.45) * ${f(FLING)} * swell * swell * (1.0 - wild) * tipped * step(0.75, fract(aSeed.w * 37.0)) * fract(aSeed.z * 71.0) * (1.0 - exp(-a * 3.0)) * mix(0.5, 1.0, slim);
@@ -445,6 +464,7 @@ const VERT = /* glsl */ `
     float light = pow(max(1e-4, dot(n, normalize(vec3(-0.35, 0.75, 0.55))) * 0.5 + 0.5), 2.4);
     float rim = pow(1.0 - min(abs(n.z), 1.0), 3.0);
     float shade = (0.1 + 1.3 * light + 0.15 * rim) * mix(1.0, smoothstep(-1.1, 0.5, q.z / max(slim, 0.3)), ${f(HIDE)});
+    shade *= mix(1.0, smoothstep(-0.7, 0.6, q.z / max(slim, 0.3)), ${f(FACE_HIDE)} * facing);
     shade = mix(shade, 0.4, max(0.7 * loose, 0.8 * own4.x));
     shade *= 1.0 + 0.3 * own4.z;
     float even = pow(${f(TRAVEL / (EASE * (1 - Math.exp(-TRAVEL / EASE))))} * exp(-a / ${f(EASE)}), 0.6); // 先でゆっくりになる分、粒が集まって明るくなるのを直す
@@ -851,6 +871,7 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
     table[o + (4 + PULSES) * 4 + 1] = S.last;
     S.reach += (S.swell - S.reach) * near(1 / EASE_REACH);
     table[o + (4 + PULSES) * 4 + 2] = mix(...FAR_BIG, S.reach);
+    table[o + (4 + PULSES) * 4 + 3] = mix(1, FACE_CROWD, crowd);
     // 入口からの道のりの分だけ、前の声を並べる
     const strips = [['swell', PULSE_TRAVEL], ['glow', PULSE_TRAVEL], ['pitch', PITCH_TRAVEL], ['hit', HIT_TRAVEL]] as const;
     strips.forEach(([key, travel], strip) => {

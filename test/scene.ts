@@ -31,6 +31,7 @@ export function createScene(width = 500) {
       points: new THREE.Object3D(),
       add: (_x: number, _y: number, _vx: number, _vy: number, who: { owner: number }) => smoke.set(who.owner, (smoke.get(who.owner) ?? 0) + 1),
       erase: (owner: number) => smoke.delete(owner),
+      setCalm: () => {},
       avoid: () => 0,
       split: nothing,
       shock: nothing,

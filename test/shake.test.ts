@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import type { Shake } from '../shared/protocol.ts';
 import { createScene, named } from './scene.ts';
+import { distanceOf } from '../client/display/world.ts';
 
 const toHalf = THREE.DataUtils.toHalfFloat;   // 地図は半精度の数で入っている(大小の順は同じ)
 
@@ -104,4 +105,13 @@ test('tipping the phone away does not lift the ground in front of the back mount
     for (let o = 0; o < (width * height * 4) / 2; o += 4) most = Math.max(most, THREE.DataUtils.fromHalfFloat(data[o + 2])); // 地図の手前半分の、持ち上がり
   }
   assert.ok(most < 1, `${most}`);
+});
+
+test('a phone tipped all the way back raises the very last ridge, against the sky', () => {
+  const { experience: e, scene, tick } = createScene(1780);
+  for (let i = 0; i < 25; i++) { e.hearShake('a', undefined, { strength: 0.8, x: 0.8 * (i % 8 < 4 ? 1 : -1), y: 0, z: 0, roll: 0, pitch: 0, twist: 0, away: 1 }); tick(); }
+  const { data, width, height } = named(scene, 'shake')[0].children[1].material.uniforms.uMap.value.image;
+  let best = 0, row = 0;
+  for (let i = 0; i < data.length; i += 4) { const high = THREE.DataUtils.fromHalfFloat(data[i]); if (high > best) [best, row] = [high, Math.floor(i / 4 / width)]; }
+  assert.ok(distanceOf((row + 0.5) / height) > 7, `${distanceOf((row + 0.5) / height)}`);
 });

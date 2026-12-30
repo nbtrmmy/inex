@@ -15,13 +15,18 @@ export const f = (n: number) => n.toFixed(4); // シェーダーへは必ず小�
 // 落ちる玉は手前へ近づいて大きくなり、浮かぶ玉は遠ざかって小さくなる
 const TOP_REF = 4.4; // いちばん奥になる高さ(スマホの上端より少し上)
 const DEPTH_SIZE = [0.24, 2.4] as const; // 大きさの倍率 [これより小さくはならない, 水面の近く]。その間は、下の lineAt の遠さで決まる
-const DEPTH_FALL = 1.25; // 遠さで、どれだけ小さくなるか(1 = 本物の遠近)
+const DEPTH_FALL = 1.45; // 遠さで、どれだけ小さくなるか(1 = 本物の遠近)
 const DEPTH_LIGHT = [0.12, 0.95] as const; // 明るさの倍率(奥, 手前)
 const nearAt = (y: number) => clamp01((TOP_REF - y) / (TOP_REF - FLOOR_Y)); // 1 = 手前(床の近く), 0 = 奥(空の高い所)
-// 画面のその高さに見えている地面までの遠さ。線は、触った場所の地面の上に描かれる。
+// 描いた線の構造: 水の上では、上 = 奥。地面から少し浮いて、地平線へ向かって遠ざかる。水面(遠さ 1)まで戻ってくると、そこから下は、真下へ潜る。
 // 目から見て同じ方向の上で、手前や奥へ動かすだけなので、画面での場所は、触った場所のまま変わらない
-export const lineAt = (y: number) => distanceAt(y, 1, 8);
-const DEPTH_MOST = 1.6; // いちばん手前でも、これより大きくしない(なだらかに頭打ち)
+const FLY = [1.15, 1.7] as const; // 地面から浮く高さ / 水面からここまで上がる間に、だんだん浮く
+export const flyAt = (y: number) => FLY[0] * smooth(clamp01((y - FLOOR_Y) / FLY[1]));
+export const lineAt = (y: number) => clamp((EYE - flyAt(y)) / Math.max(0.01, HORIZON - y), 1, 9); // 線までの遠さ
+export const belowAt = (y: number) => footAt(lineAt(y)); // 線の真下の地面が、画面のどの高さに見えるか。手前では線から離れ、奥へ行くほど近づく
+// 水に映る姿を描くときの高さ(水面で折り返した所に、floor.ts が置く)。遠い線の姿は、手前の水には映らない
+export const mirrorAt = (y: number) => 2 * FLOOR_Y - (HORIZON - (EYE + flyAt(y)) / lineAt(y));
+const DEPTH_MOST = 1.8; // いちばん手前でも、これより大きくしない(なだらかに頭打ち)
 export const sizeAt = (y: number) => {
   const size = Math.max(DEPTH_SIZE[0], DEPTH_SIZE[1] * lineAt(y) ** -DEPTH_FALL);
   return size / (1 + (size / DEPTH_MOST) ** 4) ** 0.25;
@@ -76,7 +81,8 @@ export const distanceAt = (y: number, low: number, high: number) => clamp(EYE / 
 // 遠くの山ほど、実物を少し大きくする。割り当てられた場所のちがいで、見える大きさが大きく変わらないように(1 = どこでも同じ大きさに見える)
 export const EVEN = 0.45;
 const FAR_BIG = [0.7, 1.5, 4] as const; // 奥では、さらに大きくする [足す割合, 始まる遠さ, 足しきる遠さ]。奥で振ったとき、山が空へ突き出るように
-export const scaleAt = (q: number) => q ** EVEN * (1 + FAR_BIG[0] * smooth(clamp01((q - FAR_BIG[1]) / (FAR_BIG[2] - FAR_BIG[1]))));
+const LAST_BIG = [-0.12, 4, 8.5] as const; // 大地の果ての尾根では、山の頂上が画面の上からはみ出さないように、少し抑える(同じ書き方)
+export const scaleAt = (q: number) => q ** EVEN * [FAR_BIG, LAST_BIG].reduce((all, [more, from, to]) => all * (1 + more * smooth(clamp01((q - from) / (to - from)))), 1);
 
 // 線や声を、面(遠さ 1)から離れた所に置いたときの、画面の場所。p = 横 X と、面の上での高さ y。q = 1 なら、そのまま。
 // flip = 1 は、水に映る姿(水面で上下を返して描き、floor.ts がもう一度返して引く)
@@ -89,7 +95,9 @@ export const STAND = /* glsl */ `
 
 // lineAt と、それによる粒の大きさ・動きの速さの倍率(線のまん中あたりの高さで、およそ 1)
 export const GRAIN_AT = /* glsl */ `
-  float lineAt(float y) { return clamp(${f(EYE)} / max(0.01, ${f(HORIZON)} - y), 1.0, 8.0); }
+  float flyAt(float y) { return ${f(FLY[0])} * smoothstep(0.0, ${f(FLY[1])}, y - ${f(FLOOR_Y)}); }
+  float lineAt(float y) { return clamp((${f(EYE)} - flyAt(y)) / max(0.01, ${f(HORIZON)} - y), 1.0, 9.0); }
+  float mirrorAt(float y) { return ${f(2 * FLOOR_Y - HORIZON)} + (${f(EYE)} + flyAt(y)) / lineAt(y); }
   float grainAt(float y) { return clamp(1.5 / sqrt(lineAt(y)), 0.6, 1.4); }
 `;
 // 重なりの前後。ほかの表現より奥の、ごく薄い範囲だけを使う
@@ -103,7 +111,7 @@ export const PROJECT = /* glsl */ `
   uniform vec2 uEye; // 目の位置のずれ。手前ほど大きく動いて見える(線と声の面は動かない)
   float rowOf(float q) { return (${f(T0)} - pow(q, ${f(-ROW)})) * ${f(1 / (T0 - T1))}; }
   float distanceOf(float v) { return pow(${f(T0)} - v * ${f(T0 - T1)}, ${f(-1 / ROW)}); }
-  float scaleAt(float q) { return pow(q, ${f(EVEN)}) * (1.0 + ${f(FAR_BIG[0])} * smoothstep(${f(FAR_BIG[1])}, ${f(FAR_BIG[2])}, q)); }
+  float scaleAt(float q) { return pow(q, ${f(EVEN)}) * ${[FAR_BIG, LAST_BIG].map(([more, from, to]) => `(1.0 + ${f(more)} * smoothstep(${f(from)}, ${f(to)}, q))`).join(' * ')}; }
   vec2 cell(vec2 g) { return vec2(g.x / (g.y * uW * 1.1) + 0.5, rowOf(g.y)); }
   ${DEPTH_OF}
 `;

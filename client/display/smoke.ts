@@ -159,6 +159,8 @@ export function createSmoke({ renderer, PR, dotTex, lights }: { renderer: THREE.
   pool.points.name = 'smoke';
   pool.points.position.z = DRAW_Z;
   const erasing: number[] = [];
+  let gain = 1,
+    calm = 1;
 
   // 煙の濃さの、粗い地図。粒は GPU にあって CPU からは数えられないので、かき分ける音の大きさは、これで見積もる
   const CELL = 0.6,
@@ -244,7 +246,13 @@ export function createSmoke({ renderer, PR, dotTex, lights }: { renderer: THREE.
     sketch(on: boolean) {
       const copies = on ? MIRROR_COPIES : COPIES;
       pool.setCopies(copies);
-      draw.uGain.value = COPIES / copies;
+      gain = COPIES / copies;
+      draw.uGain.value = gain * calm;
+    },
+    // 大勢のとき、煙が重なって真っ白につぶれないように、全員の煙を同じだけ暗くする(1 = そのまま)
+    setCalm(k: number) {
+      calm = k;
+      draw.uGain.value = gain * calm;
     },
   };
 }

@@ -37,7 +37,7 @@ const MOVE = 0.31; // 傾けたとき、山が横へ動く幅(画面の幅に対
 const MOVE_EDGE = 0.42; // 大きく傾けるほど、さらに足す幅。8 割ほど傾ければ、画面の端まで届く(真ん中のあたりの動き方は、ほとんど変わらない)
 const MOVE_MOST = 0.47; // 山の頂上が、ここまで行く(0.46 が、画面の端)
 const MOVE_CROWD = 0.6; // 大勢のときの、左右に動く幅(1 人のときに対する割合)
-const PLACES = [0.78, 4.2] as const; // 山が立てる、いちばん手前と、いちばん奥。スマホを立てて振ると手前、寝かせて振ると奥(重力で決まる。motion.ts の away)
+const PLACES = [0.78, 8.6] as const; // 山が立てる、いちばん手前と、いちばん奥(大地の果ての尾根。空に突き出る)。スマホを立てて振ると手前、寝かせて振ると奥(重力で決まる。motion.ts の away)
 const APART = 0.6; // 大勢のとき、同じ角度でも、人ごとに前後へずれる幅(重なって 1 つの山にならないように)
 const FOLLOW = 0.07; // 傾きについていく速さ(秒)。動くのは、いま振っている山だけ
 const SPIRAL = 1; // ひねったとき、尾根が渦を巻く強さ
@@ -60,6 +60,7 @@ const ECHO = 0.45; // 波のうしろに続く、手の動きの跡(手元の輪
 const ECHO_EVERY = 0.07; // その間隔(秒)
 const ECHO_LAST = 0.32; // 続く長さ(秒)。長いと、波が重なってごちゃつく
 const TURN_RISE = 0.7; // 振らずに、素早く回した・ひねったときの、山の高さ(振ったときに対する割合)
+const LAND_FAR = 2.6; // この遠さより奥では、山の地形を、遠さに合わせて大きくする
 const LAND_FINE = 0.62; // 山に使う地形の細かさ(いつもの平らな大地は 0.34)。細かいので、山の形ではなく、岩肌に見える
 const RUN: Run = [5, 0.28, 7]; // 波の走り方 [弾けて飛び出す長さ, その減速の速さ(秒), 減速したあと、画面の端の外まで抜けていく速さ]。はじめは 長さ ÷ 秒 の速さ。秒が小さいほど、弾ける
 const CREST_RUN: Run = [6.5, 0.3, 8]; // 波頭の走り方(同じ)
@@ -84,6 +85,7 @@ const CREST_LIGHT = 1.1; // 波頭そのものの明るさ(影の側へ飛んで
 const FAR_GRAIN = 2.2; // 奥の山の粒を、どれだけ大きくするか
 const FAR_MOST = 0.8; // 奥の山の、1 粒の明るさの上限
 const FAR_FILL = 0.34; // 奥の山の、影の側にも残す明るさ(山が 1 つのかたまりに見えるように)
+const LAST_FILL = 0.55; // 大地の果ての山に、さらに足す明るさ(粒が小さく、暗くなるので)
 const FAR_LIGHT = 1.6; // 遠くで盛り上がった所に、どれだけ光を足すか(奥へ倒した人の山も、色が見えるように)
 const REST = 0.3; // 誰も振っていないときの、粒の明るさ
 const GAIN = 3.8; // 隆起した所の明るさ
@@ -110,19 +112,13 @@ const TONE_GAIN = 1.5; // その人の色の粒の明るさ(白い粒と、同�
 const SMALL = 0.34; // 大勢のとき、山の広がりが何倍まで小さくなるか(全員同じ)
 const CROWD = 6; // 何人くらいから小さくなるか(大きいほどゆっくり)
 
-// 描いた線が、真下の地面に落とす光と、刻む溝。どちらも画面の座標の地図に描く
-const TRAIL = 1.15; // 光の広さ(線の太さの倍率が掛かる)。線の輝きの外まで届く広さ
-const TRAIL_LIGHT = 9; // 明るさ
+// 描いた線が、真下の地面に落とす光。画面の座標の地図に描く。地面には、形を残さない(線は地面の上を飛んでいて、触れていない)
+const TRAIL = 0.8; // 光の広さ(線の太さの倍率が掛かる)。線の輝きの外まで届く広さ
+const TRAIL_LIGHT = 22; // 明るさ
 const TRAIL_LIFE = 1.2; // 線が通ったあと、暗くなる速さ(秒)
 const TRAIL_W = 80,
   TRAIL_H = 37; // やわらかい光なので、粗くてよい
-const CUT_WIDE = 0.16; // 溝の幅(半分。線の太さの倍率が掛かる)
-const CUT_LIFE = [2.3, 3.6] as const; // 溝が [閉じ始める, 閉じきる] までの秒数。線(ENGRAVE_LIFE)より少し長く残る
-const CUT_LIGHT = 16; // 溝の、光の当たる側の縁の明るさ
-const CUT_TONE = 0.65; // 溝の縁に残る、その人の色の濃さ
-const CUT_DARK = 0.8; // 溝の底の暗さ
-const CUT_W = 448,
-  CUT_H = 208;
+const TRAIL_FLAT = 0.42; // 地面を斜めから見るので、光は縦につぶれて見える
 const MAP_W = 192,
   MAP_H = 112;
 const LAND_W = 1360,
@@ -166,7 +162,11 @@ const LAND_FRAG = /* glsl */ `
   void main() {
     float q = distanceOf(vAt.y), coarse = (distanceOf(vAt.y + ${f(1 / ROWS)}) - q) * ${f(PLANE)};
     vec2 g = vec2((vAt.x - 0.5) * uW * 1.1 * q, (q - 1.0) * ${f(PLANE)});
-    gl_FragColor = vec4(land(g, uSeeds[0], ${f(LAND_FINE)}, coarse), land(g, uSeeds[1], ${f(LAND_FINE)}, coarse), land(g, uSeeds[2], ${f(LAND_FINE)}, coarse), land(g, uSeeds[3], 0.34, coarse));
+    // 山の形: 遠くでは、地形も同じだけ大きくする(元のままだと、細かすぎてならされ、のっぺりした丘になる)
+    float grow = max(1.0, q * ${f(1 / LAND_FAR)});
+    vec2 far = vec2(g.x / grow, q < ${f(LAND_FAR)} ? g.y : ${f(PLANE)} * (${f(LAND_FAR)} * (1.0 + log(grow)) - 1.0));
+    float fine = coarse / grow;
+    gl_FragColor = vec4(land(far, uSeeds[0], ${f(LAND_FINE)}, fine), land(far, uSeeds[1], ${f(LAND_FINE)}, fine), land(far, uSeeds[2], ${f(LAND_FINE)}, fine), land(g, uSeeds[3], 0.34, coarse));
   }
 `;
 
@@ -193,13 +193,8 @@ const VERT = /* glsl */ `
     float light = pow(max(0.0, dot(n, normalize(vec3(-0.62, 0.35, 0.62)))), 2.2);
     float still = mix(light, max(light, 0.4), smoothstep(0.0, 0.06, m.x + abs(m.y) + crest + m.z + turnLit)); // 動いている所のまわりに、暗い輪を作らない
     vA = ${f(REST)} * (0.45 + 1.1 * still) * (1.0 - ${f(HUSH_DARK)} * m.z) + (${f(GAIN)} * up * (0.03 + 0.72 * light + 0.3 * smoothstep(1.5, 4.5, h)) + ${f(RIDGE_LIGHT)} * up * top * smoothstep(0.5, 2.6, h) * (0.35 + 0.65 * light) + ${f(WAVE_LIGHT)} * run * (0.25 + 0.75 * light) + ${f(TURN_LIGHT)} * turnLit * (0.13 + light) + min(1.0, crest * crest * 1.5) * (${f(CREST_LIGHT)} + 1.1 * light)) * (1.0 - 0.5 * m.z);
-    vec4 trail = texture2D(uTrail, onScreen(spot)); // 線が落とす光(その人の色)
+    vec4 trail = trailAt(w); // 線が、真下に落とす光(その人の色)
     vA += ${f(TRAIL_LIGHT)} * trail.a * (0.3 + light) * mix(0.3, 1.0, smoothstep(1.2, 3.2, w.y)); // 手前は粒が密なので、控えめに
-    // 溝: 底は暗く、光の当たる側の壁は明るい
-    float deep = cutAt(spot) * carved;
-    vec2 wall = vec2(cutAt(spot + vec2(0.05, 0.0)) - cutAt(spot - vec2(0.05, 0.0)), cutAt(spot + vec2(0.0, 0.05)) - cutAt(spot - vec2(0.0, 0.05)));
-    vA *= 1.0 - ${f(CUT_DARK)} * smoothstep(0.35, 0.9, deep);
-    vA += ${f(CUT_LIGHT)} * carved * (max(0.0, dot(wall, vec2(-0.55, 0.83))) + 0.35 * length(wall)) * mix(0.5, 1.0, smoothstep(1.2, 3.2, w.y));
     vA *= (0.55 + 0.9 * aSeed.x) * aSeed.w;
     vA *= mix(${f(DROWNED)}, 1.0, smoothstep(-0.12, 0.03, w.z) * (1.0 - dented)); // 水の中は、暗い
     // 水面の谷: 向こう側の壁は明るく、手前の壁と底は暗い
@@ -213,13 +208,14 @@ const VERT = /* glsl */ `
     if (uFlip > 0.5) vA *= step(0.0, w.z); // 水に映るのは、水の上に出ている所だけ
     vec4 tint = texture2D(uTint, cell(g)); // 盛り上げた人の色 × 高さ
     vTone = mix(vTone, tint.rgb / max(tint.a, 0.001) * ${f(TONE_GAIN)}, min(1.0, ${f(TONE_MIX)} + 0.2 * top * up) * smoothstep(0.02, 0.5, tint.a));
-    vTone = mix(vTone, trail.rgb / max(trail.a, 0.001) * ${f(TONE_GAIN)}, max(min(0.9, trail.a * 1.6), ${f(CUT_TONE)} * min(1.0, 3.0 * length(wall)) * carved * step(0.002, trail.a)));
+    vTone = mix(vTone, trail.rgb / max(trail.a, 0.001) * ${f(TONE_GAIN)}, min(0.9, trail.a * 1.6));
     vTone = mix(vTone, fallen * ${f(TONE_GAIN)}, ${f(DENT_TONE)} * dented);
     float faraway = smoothstep(0.02, 0.4, tint.a) * smoothstep(1.5, 3.4, w.y); // 奥で盛り上がった山。粒が高く引き伸ばされてまばらになるので、大きくする
-    float size = uPx * ${f(GRAIN_SIZE)} / w.y * (1.0 + ${f(FAR_GRAIN)} * faraway) * (0.9 + 0.2 * aSeed.z + 0.3 * up + 0.6 * trail.a + 0.9 * min(1.0, 2.0 * length(wall)) * carved);
+    float last = smoothstep(3.5, 8.0, w.y); // 大地の果て
+    float size = uPx * ${f(GRAIN_SIZE)} / w.y * (1.0 + ${f(FAR_GRAIN)} * faraway * (1.0 + 1.3 * last)) * (0.9 + 0.2 * aSeed.z + 0.3 * up + 0.6 * trail.a);
     gl_PointSize = max(1.0, size);
     vA *= min(1.0, size) * mix(0.42, 1.0, smoothstep(0.55, 1.5, w.y)) * (1.0 + (1.1 + ${f(FAR_LIGHT)} * smoothstep(0.02, 0.5, tint.a)) * smoothstep(1.6, 4.0, w.y)); // 手前は粒が大きく重なるので抑え、奥は小さくて暗くなるので足す
-    vA = mix(vA, clamp(vA * 1.5, ${f(FAR_FILL)} * smoothstep(0.03, 0.4, m.x) * (0.4 + 0.6 * aSeed.x), ${f(FAR_MOST)}), faraway); // 明るすぎると、その人の色が白く飛ぶ
+    vA = mix(vA, clamp(vA * (1.5 + 4.0 * last), (${f(FAR_FILL)} + ${f(LAST_FILL)} * last) * smoothstep(0.03, 0.4, m.x) * (0.4 + 0.6 * aSeed.x), ${f(FAR_MOST)} + 0.4 * last), faraway); // 明るすぎると、その人の色が白く飛ぶ
     gl_Position = place(w, 1.0);
   }
 `;
@@ -359,7 +355,7 @@ export interface Mark {
   from: { x: number; y: number };
   to: { x: number; y: number };
   color: { r: number; g: number; b: number };
-  wide: number; // 線の太さ。0 = 溝は彫らない
+  y: number; // 線そのものの、画面での高さ(from, to は、その真下の地面の場所)
 }
 export function createShakeField({ worldW, renderer, sound }: { worldW: number; renderer: THREE.WebGLRenderer; sound: Pick<Sound, 'impact' | 'sparks'> }) {
   const map = new Float32Array(MAP_W * MAP_H * 4), // 行 = 遠さ, 列 = 画面の横の場所。R = 盛り上がり, G = 波, B = 描いた粒にゆずる所, A = 素早く回したときの波頭
@@ -397,16 +393,10 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
   const trail = new Float32Array(TRAIL_W * TRAIL_H * 4), // 描いた線が落とす光(色 × 強さ, A = 強さ)
     trailHalf = new Uint16Array(trail.length),
     trailTex = new THREE.DataTexture(trailHalf, TRAIL_W, TRAIL_H, THREE.RGBAFormat, THREE.HalfFloatType);
-  const cut = new Float32Array(CUT_W * CUT_H), // 溝の深さ(0〜1)
-    cutAge = new Float32Array(cut.length), // 彫られてからの秒数
-    cutByte = new Uint8Array(cut.length),
-    cutTex = new THREE.DataTexture(cutByte, CUT_W, CUT_H, THREE.RedFormat, THREE.UnsignedByteType);
-  for (const tex of [trailTex, cutTex]) {
-    tex.minFilter = tex.magFilter = THREE.LinearFilter;
-    tex.needsUpdate = true;
-  }
-  let trailing = -1; // まだ光や溝が残っている秒数
-  const uniforms = { uDents: { value: Array.from({ length: DENTS }, () => new THREE.Vector4()) }, uDentTones: { value: Array.from({ length: DENTS }, () => new THREE.Color()) }, uDentN: { value: 0 }, uEye: { value: new THREE.Vector2() }, uFlip: { value: 0 }, uPeaks: { value: peaksTex }, uLand: { value: landRT.texture }, uSeeds: { value: seeds }, uMap: { value: mapTex }, uW: { value: worldW }, uPx: { value: 200 }, uTint: { value: tintTex }, uTrail: { value: trailTex }, uCut: { value: cutTex }, uTurn: { value: turnMap.tex }, uUpright: { value: uprightMap.tex } };
+  trailTex.minFilter = trailTex.magFilter = THREE.LinearFilter;
+  trailTex.needsUpdate = true;
+  let trailing = -1; // まだ光が残っている秒数
+  const uniforms = { uDents: { value: Array.from({ length: DENTS }, () => new THREE.Vector4()) }, uDentTones: { value: Array.from({ length: DENTS }, () => new THREE.Color()) }, uDentN: { value: 0 }, uEye: { value: new THREE.Vector2() }, uFlip: { value: 0 }, uPeaks: { value: peaksTex }, uLand: { value: landRT.texture }, uSeeds: { value: seeds }, uMap: { value: mapTex }, uW: { value: worldW }, uPx: { value: 200 }, uTint: { value: tintTex }, uTrail: { value: trailTex }, uTurn: { value: turnMap.tex }, uUpright: { value: uprightMap.tex } };
 
   // 粒: 手前から地平線まで、1 行おきに半分ずらして敷きつめる。ほんの少しだけばらす
   const spots = gridOf(ROWS, COLUMN, distanceOf),
@@ -1165,49 +1155,31 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     }
   }
 
-  // 線の 1 コマ分(from → to)のまわりの、地図のマスごとに呼ぶ。k = 線からの近さ(1 → 0)
-  function along({ from, to }: Mark, wide: number, W: number, H: number, put: (o: number, k: number) => void) {
-    const dx = worldW / W, dy = (WORLD_H / 2 - FLOOR_Y) / H, r = Math.max(wide, dx, dy), far = r * 2,
-      lx = to.x - from.x, ly = to.y - from.y, long = lx * lx + ly * ly || 1,
-      col = (x: number) => (x + worldW / 2) / dx - 0.5, row = (y: number) => (y - FLOOR_Y) / dy - 0.5;
-    const i1 = Math.min(W - 1, col(Math.max(from.x, to.x) + far)), j1 = Math.min(H - 1, row(Math.max(from.y, to.y) + far));
-    const i0 = Math.max(0, Math.ceil(col(Math.min(from.x, to.x) - far))), edge = 1 / (far * far);
-    for (let j = Math.max(0, Math.ceil(row(Math.min(from.y, to.y) - far))); j <= j1; j++) {
-      const y = (j + 0.5) * dy + FLOOR_Y - from.y;
-      for (let i = i0; i <= i1; i++) {
-        const x = (i + 0.5) * dx - worldW / 2 - from.x, dot = (x * lx + y * ly) / long,
-          n = dot < 0 ? 0 : dot > 1 ? 1 : dot, ax = x - lx * n, ay = y - ly * n,
-          k = 1 - (ax * ax + ay * ay) * edge; // k⁴ は、釣り鐘の形(exp)とほぼ同じで、ずっと軽い
-        if (k > 0) put(j * W + i, k * k * k * k);
-      }
-    }
-  }
-  const openAt = (age: number) => (age < CUT_LIFE[0] ? 1 : 1 - smooth(clamp01((age - CUT_LIFE[0]) / (CUT_LIFE[1] - CUT_LIFE[0])))); // 溝が、まだどれだけ開いているか
-  // 描いている線の真下を、その人の色で照らし、線の形の溝を彫る
-  function carve(marks: Mark[], dt: number) {
-    if (marks.length) trailing = CUT_LIFE[1] + 0.1;
+  // 描いている線の真下の地面を、その人の色で照らす
+  function shine(marks: Mark[], dt: number) {
+    if (marks.length) trailing = TRAIL_LIFE * 6;
     else if (trailing < 0) return;
     trailing -= dt;
-    const keep = trailing > 0 ? Math.exp(-dt / TRAIL_LIFE) : 0;
+    const keep = trailing > 0 ? Math.exp(-dt / TRAIL_LIFE) : 0, dx = worldW / TRAIL_W, dy = (WORLD_H / 2 - FLOOR_Y) / TRAIL_H,
+      col = (x: number) => (x + worldW / 2) / dx - 0.5, row = (y: number) => (y - FLOOR_Y) / dy - 0.5;
     for (let i = 0; i < trail.length; i++) trail[i] *= keep;
-    for (let i = 0; i < cut.length; i++) if (cut[i] !== 0 && (cutAge[i] += dt) > CUT_LIFE[1]) cut[i] = 0;
-    for (const m of marks) {
-      along(m, TRAIL * Math.min(1, 0.35 + 0.65 * sizeAt(m.to.y)), TRAIL_W, TRAIL_H, (o, k) => {
-        if (k <= trail[o * 4 + 3]) return;
-        trail[o * 4] = m.color.r * k;
-        trail[o * 4 + 1] = m.color.g * k;
-        trail[o * 4 + 2] = m.color.b * k;
-        trail[o * 4 + 3] = k;
-      });
-      if (m.wide > 0) along(m, CUT_WIDE * Math.sqrt(m.wide), CUT_W, CUT_H, (o, k) => {
-        if (k < cut[o] * openAt(cutAge[o])) return;
-        cut[o] = k;
-        cutAge[o] = 0;
-      });
+    for (const { from, to, color, y: high } of marks) {
+      // 線の 1 コマ分(from → to)のまわりの、地図のマスごとに。k = 線からの近さ(1 → 0)
+      const r = Math.max(TRAIL * Math.min(1, 0.35 + 0.65 * sizeAt(high)), dx, dy / TRAIL_FLAT), far = r * 2, tall = far * TRAIL_FLAT, edge = 1 / (far * far),
+        lx = to.x - from.x, ly = (to.y - from.y) / TRAIL_FLAT, long = lx * lx + ly * ly || 1;
+      const i0 = Math.max(0, Math.ceil(col(Math.min(from.x, to.x) - far))), i1 = Math.min(TRAIL_W - 1, col(Math.max(from.x, to.x) + far)),
+        j1 = Math.min(TRAIL_H - 1, row(Math.max(from.y, to.y) + tall));
+      for (let j = Math.max(0, Math.ceil(row(Math.min(from.y, to.y) - tall))); j <= j1; j++) {
+        const y = ((j + 0.5) * dy + FLOOR_Y - from.y) / TRAIL_FLAT;
+        for (let i = i0; i <= i1; i++) {
+          const x = (i + 0.5) * dx - worldW / 2 - from.x, n = clamp01((x * lx + y * ly) / long), ax = x - lx * n, ay = y - ly * n,
+            near = 1 - (ax * ax + ay * ay) * edge, k = near > 0 ? near ** 4 : 0, o = (j * TRAIL_W + i) * 4; // near⁴ は、釣り鐘の形(exp)とほぼ同じで、ずっと軽い
+          if (k > trail[o + 3]) trail.set([color.r * k, color.g * k, color.b * k, k], o);
+        }
+      }
     }
     for (let i = 0; i < trail.length; i++) trailHalf[i] = trail[i] > 0.0005 ? THREE.DataUtils.toHalfFloat(trail[i]) : 0;
-    for (let i = 0; i < cut.length; i++) cutByte[i] = cut[i] === 0 ? 0 : 255 * cut[i] * openAt(cutAge[i]);
-    trailTex.needsUpdate = cutTex.needsUpdate = true;
+    trailTex.needsUpdate = true;
   }
 
   function update(dt: number, { pixelsPerUnit = 200, heads = [], marks = [], t = 0 }: { pixelsPerUnit?: number; heads?: { pos: Spot }[]; marks?: Mark[]; t?: number } = {}) {
@@ -1219,7 +1191,7 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
       yieldTo(heads, dt);
       dirty = true;
     }
-    carve(marks, dt);
+    shine(marks, dt);
     spray.update(dt);
     renewLands();
     drawLand();

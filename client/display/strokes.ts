@@ -8,16 +8,16 @@ import type { Smoke, SmokeOwner } from './smoke.ts';
 import type { Head as Drawing, Sound } from './sound.ts';
 import type { Stage } from './stage.ts';
 import { LIME, glowOf, toneOf } from './tones.ts';
-import { DEEP_AT, DEPTH_OF, DRAW_Z, EDGE, EYE, FLOOR_Y, HORIZON, WORLD_H, calmAt, WOBBLE, clamp01, deepAt, lightAt, sizeAt, smooth, wobbleAt } from './world.ts';
+import { DEEP_AT, DEPTH_OF, DRAW_Z, EDGE, FLOOR_Y, GRAIN_AT, belowAt, mirrorAt, WORLD_H, calmAt, WOBBLE, clamp01, deepAt, lightAt, sizeAt, smooth, wobbleAt } from './world.ts';
 
 // 描く: 指の動きを、重さのある光の頭が追いかけて、線・尾・煙・塵を残す
 //   1. 頭    : 指先の粒の集まり(head.ts)。その人の色
 //   2. 尾    : 頭のすぐ後ろが太く明るく、遠いほど細く暗い。速いほど長い。離すと縮む
 //   3. 線    : 通った道が焼き付いたように光り、冷めて、粒にほどけて消える
 //   4. 塵    : 頭からこぼれ、線から吹き出し、風に流されて消える(dust.ts)
-//   奥行き   : 触った高さで決まる。下ほど手前(太く明るい)、上ほど奥(細い)。画面での場所は、触った場所のまま(world.ts の lineAt)
+//   奥行き   : 触った高さで決まる。水の上では、上ほど奥(地面から少し浮いて、遠ざかる)。水面から下は、真下へ潜る。画面での場所は、触った場所のまま(world.ts の lineAt)
 //   水の中   : スマホの下の方は、水の中。水面を越えると、谷としぶき。水の中では、ゆらゆら揺れて見え、深いほど暗く、泡が昇る
-//   離すと   : その場に刻まれたまま残り、粒にほどける。真下の岩には、線の形の溝が少し長く残る(shake-field.ts の CUT)
+//   離すと   : その場に残り、粒にほどける。地面には触れていないので、形は残さず、光だけを真下に落とす(shake-field.ts の shine)
 //   5. 煙    : 通った道に湧いて、渦に乗って広がり、消える(smoke.ts)
 
 const PR = options.pr;
@@ -42,6 +42,7 @@ const CROWD = 9; // 何人くらいから控えめになるか(大きいほど�
 const CROWD_THICK = 0.36; // 筆のいちばん太い所
 const CROWD_LIGHT = 0.3; // 線・頭・尾の明るさ
 const CROWD_SMOKE = 0.25; // 煙と、線から吹き出す粒の量
+const CROWD_HAZE = 0.1; // 煙の明るさ(いちばん重なって、いちばん白くつぶれるので、強めに抑える)
 const CATCH_UP = 6; // 遅れてまとめて届いた点を、最大で何倍の速さでたどるか(形は変えずに、早送りで追いつく)
 
 // 慣性: 頭は指にバネでつながっている。重さがあるので、急に曲がると少し外へふくらみ、止めると少し行き過ぎて戻る
@@ -65,7 +66,7 @@ const TAIL_TINT = 0.6; // 尾にその人の色をどれだけ混ぜるか(0 = �
 const ENGRAVE_LIFE = 1.7; // 消えきるまでの秒数。長いと、振りや声の表現が見えにくくなる
 const ENGRAVE_FADE_START = ENGRAVE_LIFE * 0.76; // ここまではしっかり光り続け、ここから粒にほどけて「フワン」と消える
 const BEHIND = 0.45; // 手前の山のうしろに入った線の、透けて見える明るさ(0 = 隠れる)
-const NEARER = 0.82; // 線を、真下の地面より、どれだけ手前とみなすか(平らな岩の起伏では隠れず、山にだけ隠れるように)
+const NEARER = 0.88; // 線を、実際の遠さより、どれだけ手前とみなすか(平らな岩の起伏では隠れず、山にだけ隠れるように)
 const ENGRAVE_HOT = 0.5; // 通った直後だけ足される、短い強い光
 const ENGRAVE_HOT_T = 0.5; // その光が冷めていく時間(秒)
 const ENGRAVE_REST = 0.62; // 刻まれたあと、落ち着いた線の明るさ(描いた瞬間 = 1)。ほかの表現に場所をゆずる
@@ -183,7 +184,7 @@ interface Stroke extends SmokeOwner {
   active: boolean;
   gliding: number; // 指を離して滑っている間は、離した時刻
   ended: number;
-  mark: { x: number; y: number }; // 前のコマの場所(地面を照らし、溝を彫るため)
+  mark: { x: number; y: number }; // 前のコマの場所(地面を照らすため)
   lastMsg: number; // 最後に点が届いた時刻(end が届かなかったときの見張り用)
   mode: null | 'fall' | 'splat' | 'rise'; // null = 指で操作 / 'fall' = 下へ放って落ちている / 'splat' = 床に当たった / 'rise' = 上へ放ってほどけている
   wet: boolean; // 水の中にいる
@@ -265,22 +266,23 @@ for (let i = 0; i <= MAX_STROKE_POINTS; i++) {
 // 刻線のシェーダー: 点が置かれてからの時間だけで光り方が決まるので、CPU は毎フレーム作り直さない
 const ENGRAVE_VERT = /* glsl */ `
   attribute float aSide, aBorn, aB, aCap;
-  uniform float uClock;
+  uniform float uClock, uFlip;
   varying float vSide, vB, vAge, vY, vCap;
   varying vec2 vAt;
   ${DEPTH_OF}
+  ${GRAIN_AT}
   ${WOBBLE}
   void main() {
     vSide = aSide;
     vCap = aCap;
-    vB = aB;
+    vB = aB * (1.0 - uFlip * smoothstep(0.9, 1.7, lineAt(position.y))); // 水に映る姿は、水から離れるほど薄い
     vY = position.y;
     vAge = uClock - aBorn;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(wobble(position.xy, uClock), position.z, 1.0);
+    vec2 seen = wobble(position.xy, uClock);
+    seen.y = mix(seen.y, mirrorAt(seen.y), uFlip);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(seen, position.z, 1.0);
     vAt = position.xy;
-    // 奥行き: 真下の地面と同じ遠さ。手前の山のうしろに入る
-    float q = clamp(${EYE.toFixed(3)} / max(0.01, ${HORIZON.toFixed(3)} - (modelMatrix * vec4(position, 1.0)).y), 0.5, 10.0);
-    gl_Position.z = depthOf(max(0.4, q * ${NEARER.toFixed(2)})) * gl_Position.w;
+    gl_Position.z = depthOf(lineAt(position.y) * ${NEARER.toFixed(2)}) * gl_Position.w; // 手前の山のうしろに入る
   }
 `;
 // ライトセーバーのような断面: はっきりした白い芯 + なめらかな光のふち(その人の色が少し混ざる)。
@@ -1231,6 +1233,7 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     uClock.value = now * 0.001;
     crowd += (1 - Math.exp(-Math.max(0, active.size - 1) / CROWD) - crowd) * Math.min(1, dt * 3); // ゆっくり変えて、切り替わりを見せない
     uCalm.value = 1 - (1 - CROWD_LIGHT) * crowd;
+    smoke.setCalm(1 - (1 - CROWD_HAZE) * crowd);
     const drawing: Drawing[] = []; // 音にする、描いている人
     for (let i = strokes.length - 1; i >= 0; i--) {
       const s = strokes[i];
@@ -1297,7 +1300,7 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
         .map((s) => {
           const from = s.mark;
           s.mark = { x: s.pos.x, y: s.pos.y };
-          return { from, to: s.mark, color: s.glow, wide: s.mode === null ? sizeAt(s.pos.y) * s.bw : 0 }; // 放った線は、照らすだけで彫らない
+          return { from: { x: from.x, y: belowAt(from.y) }, to: { x: s.pos.x, y: belowAt(s.pos.y) }, y: s.pos.y, color: s.glow };
         }),
     // 水の中にいる線(水面の映り込みを、そこだけ薄くするため)
     divers: () => strokes.filter((s) => s.wet && s.swell > 0).map((s) => ({ x: s.pos.x, k: s.swell * clamp01((FLOOR_Y - s.pos.y) / 0.5) })),
@@ -1305,9 +1308,15 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     flip(on: boolean) {
       uFlip.value = on ? 1 : 0;
       for (const s of strokes) {
-        if (!s.wet) continue;
-        if (s.head) s.head.points.visible = !on;
-        if (s.swell > 0) s.tail.visible = !on;
+        if (s.wet) {
+          if (s.head) s.head.points.visible = !on;
+          if (s.swell > 0) s.tail.visible = !on;
+        } else {
+          // 頭と尾は、線と同じ遠さの所に映す
+          const off = on ? mirrorAt(s.pos.y) - s.pos.y : 0;
+          s.tail.position.y = off;
+          if (s.head) s.head.points.position.y = s.pos.y + off;
+        }
       }
     },
     // 航跡の発生源(速いほど多く出る)

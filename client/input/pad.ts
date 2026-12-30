@@ -1,5 +1,6 @@
 import type { Voice } from '../../shared/protocol.ts';
-import { AIM, CLIMB, FAR_BIG, wayAt, BANDS, lumpOf, nextTurn, outlineAt, paceAt } from '../../shared/voice-shape.ts';
+import { AIM, CLIMB, FACE, FACE_LIFT, FAR_BIG, facingAt, wayAt, BANDS, lumpOf, nextTurn, outlineAt, paceAt } from '../../shared/voice-shape.ts';
+import { lineAt } from '../display/world.ts';
 import type { Hand } from './motion.ts';
 
 // スマホの画面 = スクリーンの、線だけの姿。ここにあるのは測ったままの信号だけで、色・粒・光になるのは、スクリーンへ届いてから。
@@ -61,8 +62,8 @@ const RUN = [5, 0.28, 7]; // ☆ 広がり方 [弾けて飛び出す長さ, そ�
 const LIFE = 1100; // 輪が消えるまでの時間(ms)
 const MOVE = 0.31; // ☆ 傾けたとき、中心が横へ動く幅(画面の幅に対する割合)
 const MOVE_EDGE = 0.42, MOVE_MOST = 0.47; // ☆
-const PLACES = [0.78, 4.2]; // ☆ 山の遠さ [立てて振ったとき, 寝かせて振ったとき]
-const HOME = Math.sqrt(PLACES[0] * PLACES[1]); // まんなかの角度での遠さ
+const PLACES = [0.78, 8.6]; // ☆ 山の遠さ [立てて振ったとき, 寝かせて振ったとき]
+const HOME = 1.8; // まんなかの角度での遠さ
 const LOWEST = 0.84; // 輪の中心を、画面のこの高さより下へは行かせない(手前へ倒しても、輪が見えるように)
 const SQUASH = 0.72; // ☆ 斜めから見ているので、輪は縦につぶれる
 const HEIGHT = 4.6, PUNCH = 1.5, WIDE = [1.7, 3.5]; // ☆ 盛り上がる高さ, 振りの強さの効き方, 裾の広さ
@@ -125,7 +126,7 @@ export function createPad() {
   // 読み取った点と、それを結んだ直線だけ。1 本ずつ、その場所の遠さの太さで引く
   function drawPoints(points: Point[]) {
     points.forEach((p, i) => {
-      const x = p.x * w, y = p.y * h, far = Math.min(8, EYE_HIGH / Math.max(0.01, HORIZON - TOP_Y + (TOP_Y - REACH_Y) * p.y)),
+      const x = p.x * w, y = p.y * h, far = lineAt(TOP_Y + (REACH_Y - TOP_Y) * p.y),
         thick = Math.min(NEAR_LINE[1], Math.max(NEAR_LINE[0], 1.9 / far)), dot = DOT * thick;
       g.lineWidth = LINE * thick;
       g.fillRect(x - dot / 2, y - dot / 2, dot, dot);
@@ -151,15 +152,16 @@ export function createPad() {
     if (on && lit < 0.02) return; // 描いている間と振っている間は、まっすぐな線は出さない
     const near = from > 0 ? 0 : w, y = mid * h, horizon = (0.5 - HORIZON / WORLD) * h, far = mix(FAR_BIG, reach);
     // 道のり x(0〜1)の所の、遠さによる縮み方。声がなければ、どこも 1(まっすぐな水平の線)
+    const facing = (x: number) => deep * facingAt(wayAt(x, far).gone); // 手前側は、こちらを向いて太い
     const shrink = (x: number) => mix([1, wayAt(x, far).big], deep),
       place = (x: number) => { const at = mix([x, MIDDLE * wayAt(x, far).gone], deep); return (from > 0 ? at : 1 - at) * w; },
-      level = (x: number) => horizon + (y - horizon) * shrink(x) - deep * (mix(CLIMB, tone) / WORLD) * h * wayAt(x, far).gone;
+      level = (x: number) => horizon + (y - horizon) * shrink(x) - deep * (mix(CLIMB, tone) / WORLD) * h * wayAt(x, far).gone - facing(x) * (mix(FACE_LIFT, tone) / WORLD) * h;
     let i = tape.length - 1;
     const points = flat ? [] : seen.reverse().map((c) => {
       const x = (1 - Math.exp(-(flow - c.from) / EASE)) / (1 - Math.exp(-TRAVEL / EASE));
       // ふくらみは、流れてくるのを待たずに、いまの声の大きさが、線全体を走り抜ける
       while (i > 0 && tape[i].at > now - x * SWEEP * 1000) i--;
-      const base = level(x), size = shrink(x) * tape[i].size * smooth(clamp01(x / EDGE[0])) * smooth(clamp01((1 - x) / EDGE[1])) * h;
+      const base = level(x), size = shrink(x) * (1 + mix(FACE, tone) * facing(x)) * tape[i].size * smooth(clamp01(x / EDGE[0])) * smooth(clamp01((1 - x) / EDGE[1])) * h;
       const body = size * c.lump * (1 - 0.6 * c.breath), sharp = SHARP * (1 - c.hum), extra = size * (FIZZ * c.breath * c.fizz + SPLIT * c.split);
       return [place(x), base, body * outlineAt(c.bands, c.turn, sharp) + extra, body * outlineAt(c.bands, c.turn - TWIST, sharp) - size * SPLIT * c.split + size * FIZZ * c.breath * c.fizz];
     });

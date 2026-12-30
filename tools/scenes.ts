@@ -3,7 +3,7 @@
 //             round(スマホで描いた円) face(続けて描いた顔) big(大きな円) tall(下から上へ描いた線) behind(ほかの人の山のうしろを通る線) swipe(スマホの横いっぱいを速く往復) edges(スマホのふちを 1 周) dive(指で水に潜って、出る)
 //   1 人が話す: vowelA vowelI vowelU vowelO(大きさと高さは同じで、声の形だけが違う)
 //             hush(小さい) call(大きい) deep(低い) sharp(高い) word(短い一言)
-//   1 人が振る: tiltleft tiltright tiltaway tiltnear flat(傾けたまま、左右に振る。flat = 傾けない) edgeleft edgeright backleft frontright(端まで倒す) turning(手首を返しながら振る) twist(ひねる) circle(回す)
+//   1 人が振る: tiltleft tiltright tiltaway tiltnear flat(傾けたまま、左右に振る。flat = 傾けない) edgeleft edgeright backleft backright frontright(端まで倒す) turning(手首を返しながら振る) twist(ひねる) circle(回す)
 //   大勢      : drawN voiceN shakeN(N = 人数) mixN(4 割が描き、3 割が話し、3 割が振る) allN(全員が全部。最悪の場合)。idle = 誰もいない
 //   山を動かす: tilt(速く) lean(ゆっくり)。はじめに 1 回振ってから、スマホを左右に傾ける
 export function playScene(scene: string) {
@@ -83,6 +83,7 @@ export function playScene(scene: string) {
     edgeleft: (_, q) => [0.8 * q, 0.1 * q, -1, 0, 0],
     edgeright: (_, q) => [0.8 * q, 0.1 * q, 1, 0, 0],
     backleft: (_, q) => [0.8 * q, 0.1 * q, -1, 0.75, 0],
+    backright: (_, q) => [0.8 * q, 0.1 * q, 1, 0.75, 0],
     frontright: (_, q) => [0.8 * q, 0.1 * q, 1, -0.75, 0],
     flat: (_, q) => [0.8 * q, 0.1 * q, 0, 0, 0],
     turning: (t, q) => [0.8 * q, 0.2 * q, 0.8 * sin(t * 4), 0.6 * cos(t * 4), 0],
@@ -96,7 +97,7 @@ export function playScene(scene: string) {
         [x, y, roll, pitch, twist] = move(t),
         soon = move(t + 0.01),
         speed = [2, 3, 4].map((i) => max(-1, min(1, (soon[i] - move(t)[i]) * 7.5)));
-      inex.hearShake('p0', 0.08, { strength: min(1, Math.hypot(x, y)), x, y, z: 0, roll, pitch, twist, away: { front: -1, away: 1, tipaway: 1, backleft: 1, frontright: -1 }[scene] ?? pitch, rollSpeed: speed[0], pitchSpeed: speed[1], twistSpeed: speed[2] });
+      inex.hearShake('p0', 0.08, { strength: min(1, Math.hypot(x, y)), x, y, z: 0, roll, pitch, twist, away: { front: -1, away: 1, tipaway: 1, backleft: 1, backright: 1, frontright: -1 }[scene] ?? pitch, rollSpeed: speed[0], pitchSpeed: speed[1], twistSpeed: speed[2] });
     }, 32);
     return;
   }

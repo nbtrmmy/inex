@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createScene, named } from './scene.ts';
+import { FLOOR_Y, belowAt } from '../client/display/world.ts';
 
 test('simultaneous participants keep separate brush strokes and clear only their own marks', () => {
   const { experience: e, scene, smoke, tick } = createScene();
@@ -174,28 +175,27 @@ test('points that arrive late, all at once, are still followed in order, and the
   assert.ok(Math.abs(late.high / smooth.high - 1) < 0.1 && Math.abs(late.wide / smooth.wide - 1) < 0.1, JSON.stringify([smooth, late]));
 });
 
-// 溝の地図のうち、画面のその場所の深さ(0〜255)
-const cutAt = (scene: any, x: number, y: number) => {
-  const { uCut, uW } = named(scene, 'shake')[0].children[1].material.uniforms, { data, width, height } = uCut.value.image;
-  return data[Math.round(((y + 3.2) / 8.2) * height - 0.5) * width + Math.round((x / uW.value + 0.5) * width - 0.5)];
+// 線が真下の地面に落とす光の強さ。y = 画面での高さ
+const lightOn = (scene: any, x: number, y: number) => {
+  const { uTrail, uW } = named(scene, 'shake')[0].children[1].material.uniforms, { data, width, height } = uTrail.value.image;
+  return data[(Math.round(((y - FLOOR_Y) / 8.2) * height - 0.5) * width + Math.round((x / uW.value + 0.5) * width - 0.5)) * 4 + 3];
 };
 
-test('a drawing stays where it was drawn, cuts a groove below it, and both are gone in the end', () => {
+test('a drawing stays where it was drawn, floats above the ground and only sheds light straight below it', () => {
   const { experience: e, scene, tick } = createScene(1780);
   ring(e, tick);
   const stroke = named(scene, 'stroke')[0], at = stroke.geometry.attributes.position, before = [...at.array.slice(0, 120)];
+  assert.equal(named(scene, 'shake')[0].children[1].material.uniforms.uCut, undefined);   // 地面は彫らない
+  // 円の下の端の光は、線のうしろではなく、線より下に落ちる
+  const { left, wide } = box(stroke), x = left + wide / 2, low = TOP - 2 * TOP * 0.65;
+  assert.ok(lightOn(scene, x, belowAt(low)) > 1.5 * lightOn(scene, x, low + 0.5), `${lightOn(scene, x, belowAt(low))} ${lightOn(scene, x, low + 0.5)}`);
   for (let i = 0; i < 24; i++) tick();   // 0.8 秒後
   assert.deepEqual([...at.array.slice(0, 120)], before);
   assert.ok(stroke.position.x === 0 && stroke.position.y === 0 && stroke.scale.x === 1);
-  // 円の下の端には溝があり、円の真ん中にはない
-  const { left, wide, high } = box(stroke), x = left + wide / 2, low = TOP - 2 * TOP * 0.65;
-  assert.ok(cutAt(scene, x, low) > 120, `${cutAt(scene, x, low)}`);
-  assert.equal(cutAt(scene, x, low + high / 2), 0);
-  for (let i = 0; i < 36; i++) tick();   // 線は消え、溝はまだ残っている
+  for (let i = 0; i < 36; i++) tick();
   assert.equal(named(scene, 'stroke').length, 0);
-  assert.ok(cutAt(scene, x, low) > 60, `${cutAt(scene, x, low)}`);
-  for (let i = 0; i < 80; i++) tick();
-  assert.equal(cutAt(scene, x, low), 0);
+  for (let i = 0; i < 200; i++) tick();
+  assert.equal(lightOn(scene, x, belowAt(low)), 0);
 });
 
 test('a line thrown down still falls into the water, and cuts no groove on its way', () => {

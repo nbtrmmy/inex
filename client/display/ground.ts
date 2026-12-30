@@ -14,8 +14,6 @@ const BED = 0.55; // 水の深さ
 const ROCK = 0.8; // 奥の岩の起伏
 const FRONT = 3.6; // 手前の両すみの岩の高さ
 const FAR_ROCK = 0.085; // 地平線の起伏
-const CUT_DEEP = 0.6; // 描いた線の下の、溝の深さ
-const CUT_EDGE = 0.22; // 溝の両側の、盛り上がった縁の高さ
 
 // 水面の谷: 落ちた線が当たると、水が一気に沈んで谷になり、少しの間そのまま見えてから、閉じる
 export const DENTS = 12; // 同時に見える数
@@ -53,7 +51,7 @@ export const GROUND = /* glsl */ `
     }
     return deep;
   }
-  uniform sampler2D uCut, uTrail; // 描いた線の [溝, 光]。画面の座標で持つので、山の上でも、線の真下に来る
+  uniform sampler2D uTrail; // 描いた線が、真下の地面に落とす光。画面の座標で持つ
   uniform sampler2D uMap, uPeaks, uLand, uTint; // uPeaks = どの地形が、どれだけ盛り上がっているか
   uniform sampler2D uTurn, uUpright; // 大地が 3D で回った分 [右へ, 奥へ, 上へ, 明るさ] / 上だった向きが、どれだけ動いたか
   uniform float uPx; // ワールドの 1 が、何ピクセルか
@@ -99,10 +97,9 @@ export const GROUND = /* glsl */ `
   }
   vec2 seenAt(vec3 w) { return seenFrom(w, uFlip); }
   vec2 onScreen(vec2 at) { return vec2(at.x / uW + 0.5, (at.y - ${f(FLOOR_Y)}) * ${f(1 / (WORLD_H / 2 - FLOOR_Y))}); }
-  float cutAt(vec2 at) { return texture2D(uCut, onScreen(at)).r; }
-  vec2 spot = vec2(0.0); // いま調べた所が、溝を彫る前に、画面のどこに見えるか
+  // 空間のその場所の真下(平らな地面)に落ちている光。山が盛り上がっていても、同じ遠さの斜面に落ちる
+  vec4 trailAt(vec3 w) { float s = 1.0 / w.y; return texture2D(uTrail, onScreen(vec2((w.x - uEye.x) * s + uEye.x, ${f(HORIZON)} - ${f(EYE)} * s))); }
   float dent = 0.0, dented = 0.0; // 谷の深さと、粒が水面に乗っている割合
-  float carved = 0.0; // そこに溝を彫れるか(水の上だけ)
   // 大地の場所と高さ → 空間の中の場所。手首の向きで、大地ごと回る
   vec3 raise(vec2 g, float h) {
     vec2 c = cell(g);
@@ -111,15 +108,10 @@ export const GROUND = /* glsl */ `
     turnLit = t.w;
     vec3 to = t.xyz * smoothstep(${f(NEAR_Q)}, ${f(NEAR_Q + 0.12)}, g.y) + upright * h;
     vec3 w = vec3(g.x + to.x, max(0.36, g.y + to.y * ${f(1 / PLANE)}), to.z);
-    // 線の形の溝。両側の縁は、少し盛り上がる
-    spot = seenFrom(w, 0.0);
     // 水の中の粒は、谷では水面に乗って、谷の壁になる
     dent = dentAt(vec2(w.x, w.y));
     dented = smoothstep(0.02, 0.2, abs(dent)) * smoothstep(0.25, 0.0, w.z);
     w.z = mix(w.z, -dent, dented);
-    carved = smoothstep(0.02, 0.3, w.z) * (1.0 - dented);
-    float deep = cutAt(spot);
-    w.z += carved * (${f(CUT_EDGE)} * smoothstep(0.02, 0.2, deep) * (1.0 - smoothstep(0.2, 0.5, deep)) - ${f(CUT_DEEP)} * smoothstep(0.25, 0.9, deep));
     return w;
   }
 `;
