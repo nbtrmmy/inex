@@ -1,9 +1,11 @@
 import * as Tone from 'tone';
+import { createAmbient } from './ambient.ts';
 import { options } from './options.ts';
 import { clamp, clamp01, mix } from './world.ts';
 
 // 音: 鋭い粒と重い低音を両端に置き、その間を、動きにぴったりついてくる「風」と「声」が走り抜ける
 //   全体の勢い : 地を這う低音が鳴り続け、みんなの勢いの合計で開いていく
+//   環境音     : 暗く広い空気が、ずっと流れている(ambient.ts)
 //   描く       : 彗星。本体は、空気を裂いて飛ぶ「グオーン」。はじく・放つと「しゅぱっ」。こぼれる粒は、ガラスの粒
 //   水面に落ちる: 重く深いへこみ(低音)と、しぶきの芯(高音)が同時に鳴る
 //   声         : 「ｳｳううああああ〜んn」。細かい粒の流れが、口のように開き、一定に流れ続け、閉じて消える。大きさ = 開きと太さ、高さ = 芯の音程、声色 = 響きの混ざり方。声そのものの音は使わない
@@ -13,6 +15,7 @@ import { clamp, clamp01, mix } from './world.ts';
 //   LOW (残響なし・真ん中) ─ 地を這う低音・一撃 ┐
 //   MID (短い残響)         ─ グオーン・衝撃波・岩 ├→ コンプレッサー → リミッター → 天井 → スピーカー
 //   HIGH(こだま・長い残響) ─ 粒・声の砂          ┘
+//   環境音は、コンプレッサーのあとに入る(ずっと鳴っている音が、ほかの音を押さえつけないように)
 //   「どんっ」の瞬間だけ、ほかの音をすっと下げる(duck)。一撃が抜けて聞こえる
 //
 // 50 人でも濁らないように、短い音はすべて pool を通す(間隔の下限・同時に鳴る数の上限)。強さは人数で下げる。全員同じ割合
@@ -24,6 +27,7 @@ const LEVEL = {
   mid: 1, // 風と声の全体
   high: 1, // 高い音の全体
   warmth: 0.2, // 低音に足す 150Hz あたりの倍音。小さいスピーカーでも、重さが分かるように
+  ambient: 0.7, // 環境音の全体
   drone: [0.1, 0.5], // 地を這う低音 [静かなとき, みんなが動いているとき]
   roar: 0.6, // 描く: グオーン
   flick: 0.6, // 描く: しゅぱっ
@@ -67,6 +71,7 @@ const DRONE_OPEN = [45, 115] as const; // フィルターの開き(Hz)[静か, �
 const DRONE_FOLLOW = 0.25; // 勢いに追いつく時間(秒)
 // 一撃の瞬間に、ほかの音を下げる
 const DUCK = 0.65; // 下げる割合
+const DUCK_AMBIENT = 0.35; // 環境音は、少しだけ下げる
 const DUCK_TIME = [0.05, 0.07] as const; // [下げている, 戻る](秒)
 // 描く: グオーン。ノイズを、ごく短く遅らせた自分自身と重ねると、ジェット機が通り過ぎるような「うねり」になる
 const ROAR_BODY = [110, 560] as const; // 風圧の高さ(Hz)[ゆっくり, 速い]
@@ -254,6 +259,10 @@ function createMaster() {
   const limiter = new Tone.Limiter(-1).connect(new Tone.Gain(1 / 4).connect(ceiling)), // 天井は ±4 まで受け止める
     master = new Tone.Compressor({ threshold: -18, ratio: 4, attack: 0.003, release: 0.1 }).connect(limiter);
 
+  const ambient = new Tone.Gain(LEVEL.ambient),
+    duckAmbient = new Tone.Gain(1).connect(limiter);
+  ambient.connect(duckAmbient);
+
   const low = new Tone.Gain(1),
     deep = filterOf('lowpass', 110),
     lowOut = new Tone.Gain(LEVEL.low).connect(master);
@@ -271,7 +280,7 @@ function createMaster() {
   mid.connect(duckAir.connect(hit));
   const space = new Tone.PingPongDelay({ delayTime: '16n', feedback: 0.2, wet: 0.15 }); // 広い空間の入口。声の響きは、高い音だけに削らずに、ここから入る
   high.chain(space, new Tone.Reverb({ decay: 3.8, wet: 0.25 }), new Tone.Gain(LEVEL.high), air, master);
-  return { low, deep, duck, mid, hit, high, space, ceiling, ducks: [...ducks, air.gain] };
+  return { low, deep, duck, mid, hit, high, space, ceiling, ambient, ducks: [...[...ducks, air.gain].map((gain) => ({ gain, depth: DUCK })), { gain: duckAmbient.gain, depth: DUCK_AMBIENT }] };
 }
 
 // ---------- 音の材料 ----------
@@ -509,6 +518,7 @@ function createGraph() {
   return {
     master,
     rest,
+    ambient: options.ambient ? createAmbient(master.ambient, noteHz) : null,
     drone: createDrone(master),
     draw: createGrains(master, rest, noises, GRAIN_VOICES),
     spark: createGrains(master, rest, noises, GRAIN_VOICES),
@@ -614,9 +624,9 @@ export function createSound() {
   // 一撃の瞬間に、ほかの音をすっと下げて、すぐ戻す
   function duck(k: number) {
     const at = Tone.now();
-    for (const gain of audio!.master.ducks) {
+    for (const { gain, depth } of audio!.master.ducks) {
       gain.cancelScheduledValues(at);
-      gain.setTargetAtTime(1 - DUCK * k, at, 0.004);
+      gain.setTargetAtTime(1 - depth * k, at, 0.004);
       gain.setTargetAtTime(1, at + DUCK_TIME[0], DUCK_TIME[1]);
     }
   }
@@ -639,6 +649,7 @@ export function createSound() {
     const open = 1 - Math.exp(-energy * ENERGY);
     for (const filter of drone.filters) glide(filter.frequency, sweep(DRONE_OPEN, open), DRONE_FOLLOW);
     glide(drone.gain.gain, mix(LEVEL.drone[0], LEVEL.drone[1], open), DRONE_FOLLOW);
+    audio.ambient?.breathe(open, now, glide);
 
     // 振りで飛び散る粒
     const many = Math.min(1, spark);

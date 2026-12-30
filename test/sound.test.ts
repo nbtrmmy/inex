@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { nextNote, RANGES } from '../client/display/ambient.ts';
 import { createPool, createScatter, createSeats, crowdGain, noteHz, noteOf, partialsOf, whoseTurn } from '../client/display/sound.ts';
 
 test('短い音は、間隔をあけて、決まった数までしか同時に鳴らない', () => {
@@ -65,4 +66,21 @@ test('声の響きは、音階の音だけになり、境目でふらつかな�
   assert.equal(noteOf(edge * 1.005, 10), 10);
   assert.equal(noteOf(edge * 0.995, 11), 11);
   assert.equal(noteOf(noteHz(11), 10), 11);
+});
+
+test('環境音の和音は、範囲の中だけを動き、隣り合う音を同時に鳴らさず、止まったままにならない', () => {
+  const notes: number[] = [];
+  for (const range of RANGES) notes.push(nextNote(-1, notes, range));
+  const moved = new Set<number>();
+  for (let n = 0; n < 2000; n++) {
+    const i = n % notes.length,
+      was = notes[i];
+    notes[i] = nextNote(was, notes.filter((_, other) => other !== i), RANGES[i]);
+    if (notes[i] !== was) moved.add(i);
+    notes.forEach((a, x) => {
+      assert.ok(a >= RANGES[x][0] && a <= RANGES[x][1], `${notes}`);
+      notes.slice(x + 1).forEach((b) => assert.ok(Math.abs(a - b) > 1, `${notes}`));
+    });
+  }
+  assert.equal(moved.size, RANGES.length);
 });
