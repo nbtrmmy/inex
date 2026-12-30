@@ -67,6 +67,8 @@ export function attachRelay(io: Io, { isHost = () => true, onDisplayJoin = () =>
       frames.request();
     });
 
+    socket.on('echo', (reply) => { if (typeof reply === 'function') reply(); }); // 往復の時間を測る(/input?net=1)
+
     socket.on('disconnect', () => {
       if (participants.get(id) !== socket) return; // もう新しい接続に置き換わっている
       participants.delete(id);

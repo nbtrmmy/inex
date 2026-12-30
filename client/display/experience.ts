@@ -40,13 +40,13 @@ export function createExperience(parts: GpuParts = gpuParts) {
     lights = createLights(),
     sound = createSound();
 
-  const floor = createFloor({ worldW: stage.worldW }), // 床と水面(下へ放った玉が落ちて当たる所。波紋が広がる)
+  const ground = options.shake ? createShakeField({ worldW: stage.worldW, renderer, sound }) : null, // 地平線まで続く、粒の岩の大地。振ると隆起する
+    floor = createFloor({ worldW: stage.worldW, land: ground?.uniforms }), // 水面(下へ放った玉が落ちて当たる所。輪が広がる)
     smoke = parts.createSmoke({ renderer, PR, dotTex, lights }),
     dust = parts.createDust({ renderer, PR, dotTex, lights }),
     field = parts.createFluidField({ renderer, PR, dotTex, worldW: stage.worldW, idle: options.shake ? 0 : 1 }), // 背景の流体(全員で共有する。頭が近くを通ると巻き込まれ、光る)
     wake = parts.createWake({ renderer, PR }), // 航跡: 頭から流れ出す、その人の色の流体
     voice = options.voice ? createVoiceBurst({ worldW: stage.worldW }) : null, // 声が生み出す、粒のほとばしり
-    ground = options.shake ? createShakeField({ worldW: stage.worldW, renderer, sound }) : null, // 画面いっぱいの粒の大地。振ると隆起する
     strokes = createStrokes({ stage, dotTex, smoke, dust, floor, sound });
   scene.add(dust.points, smoke.points, field.points, wake.points, floor.mesh);
   if (voice) scene.add(voice.group);
@@ -76,6 +76,10 @@ export function createExperience(parts: GpuParts = gpuParts) {
   }
 
   function sketch(on: boolean) {
+    ground?.flip(on);
+    voice?.flip(on);
+    strokes.flip(on);
+    dust.flip(on);
     smoke.sketch(on);
     sketchHeads(on);
   }
@@ -95,11 +99,13 @@ export function createExperience(parts: GpuParts = gpuParts) {
     smoke.update(dt, t);
     dust.update(dt, t);
     const heads = strokes.movers(dt);
-    field.update(dt, t, { heads, worldW: stage.worldW });
+    // 水の中の指は、水の上の空気をかき混ぜない
+    field.update(dt, t, { heads: heads.filter((head) => !head.wet), worldW: stage.worldW });
     wake.update(dt, t, { emitters: strokes.emitters() });
+    floor.dive(strokes.divers());
     floor.update(dt, t);
     voice?.update(dt, { pixelsPerUnit: stage.pixelsPerUnit() });
-    ground?.update(dt, { pixelsPerUnit: stage.pixelsPerUnit(), heads });
+    ground?.update(dt, { pixelsPerUnit: stage.pixelsPerUnit(), heads, marks: strokes.marks(), t });
     const drawing = strokes.motion(),
       singing = voice?.singing() ?? [],
       shaking = ground?.motion() ?? { activity: 0, moving: 0, quakes: [] };

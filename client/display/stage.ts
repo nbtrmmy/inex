@@ -9,7 +9,7 @@ import { FLOOR_Y, WORLD_H, clamp, clamp01, smooth } from './world.ts';
 
 // 画面に描く仕組み(レンダラー・光のにじみ・水面の映り込み)と、カメラの動き
 
-const BG = 0x151515;
+const BG = 0x0e0e0e; // 空の黒
 // 光のにじみ(ブルーム)。控えめに: しきい値を高くして、いちばん明るい芯だけが光り、点の粒立ちは残す
 const BLOOM_STRENGTH = 0.2; // 光の強さ
 const BLOOM_RADIUS = 0.2; // にじみの広がり(小さいほど締まる)

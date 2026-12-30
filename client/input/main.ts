@@ -1,5 +1,5 @@
 import { io, type Socket } from 'socket.io-client';
-import { isHue, isId, type Draw, type PhoneToServer, type ServerToClient, type Shake, type Voice } from '../../shared/protocol.ts';
+import { DIRECT, isHue, isId, type Draw, type PhoneToServer, type ServerToClient, type Shake, type Voice } from '../../shared/protocol.ts';
 import { createEar } from './ear.ts';
 import { createSwing, type Hand } from './motion.ts';
 import { createOutbox } from './outbox.ts';
@@ -15,7 +15,7 @@ const me: { id: string; hue?: number } = { id: isId(saved.id) ? saved.id : makeI
 function makeId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
 }
-const socket: Socket<ServerToClient, PhoneToServer> = io({ auth: (give) => give(me) });
+const socket: Socket<ServerToClient, PhoneToServer> = io({ ...DIRECT, auth: (give) => give(me) });
 const status = element('status');
 const notes = new Set<string>();
 let started = false, full = false;
@@ -24,6 +24,21 @@ function updateStatus() {
   pad.connected(socket.connected && !full);
   if (full) status.textContent = 'Full';
   else status.textContent = [...(socket.connected ? [] : ['Connecting']), ...notes].join(' · ');
+}
+// ?net=1: スマホ → サーバー → スマホの往復の時間を、上に出す(Wi-Fi とテザリングを比べる用)
+if (new URLSearchParams(location.search).has('net')) {
+  const times: number[] = [];
+  setInterval(() => {
+    const sent = performance.now();
+    if (socket.connected) socket.emit('echo', () => {
+      times.push(performance.now() - sent);
+      if (times.length > 25) times.shift();
+      const sorted = times.toSorted((a, b) => a - b);
+      notes.clear();
+      notes.add(`${Math.round(sorted[sorted.length >> 1])} ms (max ${Math.round(sorted.at(-1)!)}) ${socket.io.engine.transport.name}`);
+      updateStatus();
+    });
+  }, 200);
 }
 setTimeout(updateStatus, 1000); // すぐにつながれば、「Connecting」は出ない
 // 同時参加の上限に達しているとき、サーバーが接続を断る(自動では再接続しない)
@@ -58,7 +73,7 @@ function sendShake(shake: Shake) {
 function sendDraw(draw: Exclude<Draw, { type: 'clear' }>) {
   if (draw.type === 'end') pad.release();
   else pad.touch(draw.x, draw.y);
-  outbox.add({ draw: [{ ...draw, x: round(draw.x), y: round(draw.y) }] }, draw.type !== 'move');
+  outbox.add({ draw: [{ ...draw, x: round(draw.x), y: round(draw.y), ratio: round(Math.min(10, Math.max(0.1, canvas.clientWidth / Math.max(1, canvas.clientHeight)))) }] }, draw.type !== 'move');
 }
 
 let stream: MediaStream | undefined, audioContext: AudioContext | undefined, micFrame = 0;
@@ -146,7 +161,7 @@ function showSwing(swing: ReturnType<typeof createSwing>) {
     if (now - drawn < 60) return; // 角度は、いまの値
     drawn = now;
     const say = (n: number, plus: string, minus: string) => `${n >= 0 ? plus : minus} ${Math.abs(n).toFixed(2)}`;
-    box.textContent = `振り   ${best.strength.toFixed(2)}\n${say(best.x, '右', '左')}\n${say(best.y, '上', '下')}\n${say(best.z, '手前', '奥')}\n傾き   ${say(hand.roll, '右', '左')}\n前後   ${say(hand.pitch, '奥', '手前')}\nひねり ${say(hand.twist, '右', '左')}\n回す速さ ${Math.hypot(best.rollSpeed ?? 0, best.pitchSpeed ?? 0, best.twistSpeed ?? 0).toFixed(2)}\n符号 ${swing.sign() < 0 ? '逆(iPhone)' : '規格どおり'}`;
+    box.textContent = `振り   ${best.strength.toFixed(2)}\n${say(best.x, '右', '左')}\n${say(best.y, '上', '下')}\n${say(best.z, '手前', '奥')}\n傾き   ${say(hand.roll, '右', '左')}\n前後   ${say(hand.pitch, '奥', '手前')}\n山の場所 ${say(hand.away, '奥', '手前')}\nひねり ${say(hand.twist, '右', '左')}\n回す速さ ${Math.hypot(best.rollSpeed ?? 0, best.pitchSpeed ?? 0, best.twistSpeed ?? 0).toFixed(2)}\n符号 ${swing.sign() < 0 ? '逆(iPhone)' : '規格どおり'}`;
   };
 }
 async function startMotion() {

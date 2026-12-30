@@ -76,7 +76,7 @@ function startKeys(experience: Experience) {
     experience.hearVoice('keys', undefined, { volume: 0 });
   };
   let drawing = false;
-  const draw = (type: 'start' | 'move' | 'end') => experience.hearDraw('hand', undefined, { type, x, y: clamp01((y - 0.08) / 0.63) }); // スマホの上端〜下端は、画面の 8〜71% の高さに映る。マウスの真下に線が出るように合わせる
+  const draw = (type: 'start' | 'move' | 'end') => experience.hearDraw('hand', undefined, { type, x, y }); // スマホの上端〜下端が、そのまま画面の上端〜下端
   const at = (event: PointerEvent) => { x = clamp01(event.clientX / innerWidth); y = clamp01(event.clientY / innerHeight); };
   addEventListener('pointerdown', event => { if (event.button) return; at(event); drawing = true; draw('start'); });
   const lift = () => { if (drawing) draw('end'); drawing = false; };

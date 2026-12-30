@@ -1,5 +1,6 @@
 import type { Voice } from '../../shared/protocol.ts';
-import { BANDS, lumpOf, nextTurn, outlineAt, paceAt } from '../../shared/voice-shape.ts';
+import { AIM, CLIMB, FACE, FACE_LIFT, FAR_BIG, facingAt, wayAt, BANDS, lumpOf, nextTurn, outlineAt, paceAt } from '../../shared/voice-shape.ts';
+import { lineAt } from '../display/world.ts';
 import type { Hand } from './motion.ts';
 
 // スマホの画面 = スクリーンの、線だけの姿。ここにあるのは測ったままの信号だけで、色・粒・光になるのは、スクリーンへ届いてから。
@@ -11,9 +12,13 @@ import type { Hand } from './motion.ts';
 
 // ---------- 調整 ----------
 const LINE = 1.5; // 線の太さ(px)
-const TRACE = 1000; // 指の跡が消えるまでの時間(ms)。古い点から消える
+const TRACE = 1700; // 指の跡が消えるまでの時間(ms)。古い点から消える
 const NOW = 4; // 自分の色になる、いちばん新しい点の数
 const DOT = 4; // 読み取った点の大きさ(px)
+const HORIZON = 3.4, EYE_HIGH = 6.6, EVEN = 0.45; // world.ts の HORIZON, EYE, EVEN
+// 描いた線の奥行き(strokes.ts の同じ名前の値と合わせる)。下ほど手前で太く、上ほど奥で細い。離すと、その場に残って消える
+const TOP_Y = 5 / 1.14, REACH_Y = -TOP_Y; // スマホの上端と下端の、スクリーンでの高さ
+const NEAR_LINE = [0.55, 1.6]; // 線の太さの倍率 [いちばん奥, いちばん手前]
 const WORLD = 10; // 画面の高さを、スクリーンと同じく 10 とする(world.ts の WORLD_H)
 // 声(★ = voice-burst.ts の同じ名前の値と合わせる)
 const LINES = 6; // リボンの線の数。多いと、絡んで見える
@@ -29,6 +34,9 @@ const RADIUS = [2.5, 1.05]; // ★ ふくらむ高さ(中心から、いちば�
 const SIZE = [[0.42, 1.3], [0.5, 1.8]]; // ★ それに掛ける倍率 [小さな声, 大きな声]。低い声(PULSE_SIZE), 高い声(WILD_SIZE)
 const SHARP = 0.4; // 歯の高さ(スクリーンに対する割合)。画面が縦に長いので、同じ高さだと、縦線が並んで見える
 const SPREAD = [0.95, 1.35]; // さらに掛ける倍率 [低い声, 高い声]。スクリーンでは粒が輪郭の外まで散るので、見えている縦幅を測って合わせた
+// 声の奥行き: 端の手前から入って、形はそのまま小さくなりながら、まん中あたりの奥の空へ抜ける。道のりはスクリーンと同じもの(wayAt)
+const MIDDLE = 0.5 + (AIM[0] + AIM[1]) / 2, REACH_TIME = 0.2; // 抜ける先(スクリーンの、人ごとの幅の真ん中) / 1 ÷ EASE_REACH(★)
+const DEEPEN = [0.03, 0.09]; // 声が出ると奥行きがつき、静まると水平に戻る速さ(秒)
 // 1 音ごとの姿(★ と同じ測り方。ear.ts)。閉じた響き(ま・ん)では、歯が消えて、なめらかになる
 const FIZZ = 0.55; // 息の音(さ・は)で、線が細かく震える幅。本物の音の波形そのもの
 const SPLIT = 0.9; // 弾ける音(か・た・ぱ)で、1 か所だけ鋭く折れる高さ
@@ -52,8 +60,11 @@ const UNIT = 0.11; // 大地の長さ 1 が、画面の短い辺のどれだけ�
 const FIRST = 0.7; // 生まれたときの半径
 const RUN = [5, 0.28, 7]; // ☆ 広がり方 [弾けて飛び出す長さ, その減速の秒数, そのあとの速さ]
 const LIFE = 1100; // 輪が消えるまでの時間(ms)
-const MOVE = [0.31, 2.7]; // ☆ 傾けたとき、中心が動く幅 [横: 画面の幅に対する割合, 縦]
-const HOME = -0.5; // 中心の高さ(☆ freeSpot)
+const MOVE = 0.31; // ☆ 傾けたとき、中心が横へ動く幅(画面の幅に対する割合)
+const MOVE_EDGE = 0.42, MOVE_MOST = 0.47; // ☆
+const PLACES = [0.78, 8.6]; // ☆ 山の遠さ [立てて振ったとき, 寝かせて振ったとき]
+const HOME = 1.8; // まんなかの角度での遠さ
+const LOWEST = 0.84; // 輪の中心を、画面のこの高さより下へは行かせない(手前へ倒しても、輪が見えるように)
 const SQUASH = 0.72; // ☆ 斜めから見ているので、輪は縦につぶれる
 const HEIGHT = 4.6, PUNCH = 1.5, WIDE = [1.7, 3.5]; // ☆ 盛り上がる高さ, 振りの強さの効き方, 裾の広さ
 const LIFT = 1.8; // 手が動いた側が持ち上がり、反対側が沈む高さ(☆ WAVE。線だけでも向きが読めるように、大きめ)
@@ -70,7 +81,7 @@ type Column = { at: number; from: number; turn: number; bands: number[]; size: n
 type Ring = { hand: Hand; arm: number };
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
-const mix = ([a, b]: number[], k: number) => a + (b - a) * k;
+const mix = ([a, b]: readonly number[], k: number) => a + (b - a) * k;
 const smooth = (k: number) => k * k * (3 - 2 * k);
 const gray = (n: number) => `rgb(${Math.round(n)} ${Math.round(n)} ${Math.round(n)})`;
 // スクリーンで光る色と同じ(tones.ts の glowOf)。青や紫も、同じ明るさに見えるようにそろえる
@@ -102,6 +113,7 @@ export function createPad() {
 
   let on = true;
   let finger = false, trace: Point[] = [];
+  let deep = 0, reach = 0.5; // 声の線に、どれだけ奥行きがついているか(0〜1), 声の届く遠さ(0〜1)
   let sending = false, mine = WHITE; // mine = その人の色
   let tape: Column[] = [], from = 1, last = 0; // 線の記録。声がない間も続く。from = 声が入ってくる側
   let turn = 0, hz = 150, swell = 0, tone = 0.5, mid = 0.5 - mix(CENTER, 0.5) / WORLD; // turn = 振動の、いまの位相(0〜1)
@@ -111,35 +123,47 @@ export function createPad() {
   let rings: (Ring & { at: number })[] = [];
   let back = 0; // 声がないときのまっすぐな線を、どれだけ引っこめているか(0〜1)
 
-  // 読み取った点と、それを結んだ直線だけ
+  // 読み取った点と、それを結んだ直線だけ。1 本ずつ、その場所の遠さの太さで引く
+  function drawPoints(points: Point[]) {
+    points.forEach((p, i) => {
+      const x = p.x * w, y = p.y * h, far = lineAt(TOP_Y + (REACH_Y - TOP_Y) * p.y),
+        thick = Math.min(NEAR_LINE[1], Math.max(NEAR_LINE[0], 1.9 / far)), dot = DOT * thick;
+      g.lineWidth = LINE * thick;
+      g.fillRect(x - dot / 2, y - dot / 2, dot, dot);
+      if (p.first || !i) return;
+      g.beginPath();
+      g.moveTo(points[i - 1].x * w, points[i - 1].y * h);
+      g.lineTo(x, y);
+      g.stroke();
+    });
+    g.lineWidth = LINE;
+  }
   function drawTrace() {
-    g.beginPath();
-    trace.forEach((p, i) => (p.first || !i ? g.moveTo(p.x * w, p.y * h) : g.lineTo(p.x * w, p.y * h)));
-    g.stroke();
-    for (const p of trace) g.fillRect(p.x * w - DOT / 2, p.y * h - DOT / 2, DOT, DOT);
+    drawPoints(trace);
     if (!finger || !on || trace.length < 2) return;
     // 指の下の、いまの点と線だけが、自分の色
-    const newest = trace.slice(-NOW);
     g.strokeStyle = g.fillStyle = mine;
-    g.beginPath();
-    newest.forEach((p, i) => (p.first || !i ? g.moveTo(p.x * w, p.y * h) : g.lineTo(p.x * w, p.y * h)));
-    g.stroke();
-    for (const p of newest) g.fillRect(p.x * w - DOT / 2, p.y * h - DOT / 2, DOT, DOT);
+    drawPoints(trace.slice(-NOW));
   }
 
   // 声の線。リボンの 2 つの縁の間を、等分に埋める。いまの振動の縁だけが自分の色で、ほかは描いた線と同じ白
   function drawVoice(now: number) {
-    const seen = tape.filter((c) => flow - c.from < TRAVEL), flat = !on || seen.every((c) => c.size < 0.0004), lit = flat ? 1 - back : 1;
+    const seen = tape.filter((c) => flow - c.from < TRAVEL), flat = !on || (deep < 0.01 && seen.every((c) => c.size < 0.0004)), lit = flat ? 1 - back : 1;
     if (on && lit < 0.02) return; // 描いている間と振っている間は、まっすぐな線は出さない
-    const near = from > 0 ? 0 : w, y = mid * h;
+    const near = from > 0 ? 0 : w, y = mid * h, horizon = (0.5 - HORIZON / WORLD) * h, far = mix(FAR_BIG, reach);
+    // 道のり x(0〜1)の所の、遠さによる縮み方。声がなければ、どこも 1(まっすぐな水平の線)
+    const facing = (x: number) => deep * facingAt(wayAt(x, far).gone); // 手前側は、こちらを向いて太い
+    const shrink = (x: number) => mix([1, wayAt(x, far).big], deep),
+      place = (x: number) => { const at = mix([x, MIDDLE * wayAt(x, far).gone], deep); return (from > 0 ? at : 1 - at) * w; },
+      level = (x: number) => horizon + (y - horizon) * shrink(x) - deep * (mix(CLIMB, tone) / WORLD) * h * wayAt(x, far).gone - facing(x) * (mix(FACE_LIFT, tone) / WORLD) * h;
     let i = tape.length - 1;
     const points = flat ? [] : seen.reverse().map((c) => {
       const x = (1 - Math.exp(-(flow - c.from) / EASE)) / (1 - Math.exp(-TRAVEL / EASE));
       // ふくらみは、流れてくるのを待たずに、いまの声の大きさが、線全体を走り抜ける
       while (i > 0 && tape[i].at > now - x * SWEEP * 1000) i--;
-      const size = tape[i].size * smooth(clamp01(x / EDGE[0])) * smooth(clamp01((1 - x) / EDGE[1])) * h;
+      const base = level(x), size = shrink(x) * (1 + mix(FACE, tone) * facing(x)) * tape[i].size * smooth(clamp01(x / EDGE[0])) * smooth(clamp01((1 - x) / EDGE[1])) * h;
       const body = size * c.lump * (1 - 0.6 * c.breath), sharp = SHARP * (1 - c.hum), extra = size * (FIZZ * c.breath * c.fizz + SPLIT * c.split);
-      return [(from > 0 ? x : 1 - x) * w, body * outlineAt(c.bands, c.turn, sharp) + extra, body * outlineAt(c.bands, c.turn - TWIST, sharp) - size * SPLIT * c.split + size * FIZZ * c.breath * c.fizz];
+      return [place(x), base, body * outlineAt(c.bands, c.turn, sharp) + extra, body * outlineAt(c.bands, c.turn - TWIST, sharp) - size * SPLIT * c.split + size * FIZZ * c.breath * c.fizz];
     });
     if (!on) g.setLineDash([6, 8]);
     for (let k = flat ? 0 : LINES - 1; k >= 0; k--) {
@@ -147,9 +171,9 @@ export function createPad() {
       g.strokeStyle = !on ? GRAY : k ? WHITE : mine;
       g.globalAlpha = lit;
       g.beginPath();
-      g.moveTo(near, y);
-      for (const [x, one, two] of points) g.lineTo(x, y - one - (two - one) * u);
-      g.lineTo(w - near, y);
+      g.moveTo(near, flat ? y : level(0));
+      for (const [x, base, one, two] of points) g.lineTo(x, base - one - (two - one) * u);
+      g.lineTo(flat ? w - near : place(1), flat ? y : level(1));
       g.stroke();
     }
     g.globalAlpha = 1;
@@ -157,9 +181,11 @@ export function createPad() {
   }
 
   // 輪 1 本。t = 生まれてからの秒数
-  function drawRing({ hand: { pose, roll, pitch, strength, x: vx, y: vy, rollSpeed, pitchSpeed, twistSpeed }, arm }: Ring, t: number) {
-    const unit = UNIT * Math.min(w, h), out = RUN[0] * (1 - Math.exp(-t / RUN[1])) + RUN[2] * t, r = FIRST + out,
-      cx = (0.5 + roll * MOVE[0]) * w, cy = (0.5 - (HOME + pitch * MOVE[1]) / WORLD) * h,
+  function drawRing({ hand: { pose, roll, away, strength, x: vx, y: vy, rollSpeed, pitchSpeed, twistSpeed }, arm }: Ring, t: number) {
+    const far = 1 / mix([1 / PLACES[0], 1 / PLACES[1]], (away + 1) / 2),
+      unit = UNIT * Math.min(w, h) * (HOME / far) ** (1 - EVEN) * (1 + 0.7 * smooth(clamp01((far - 1.5) / 2.5))), // 手前ほど大きい。奥では、スクリーンの山と同じだけ大きめ(☆ FAR_BIG)
+      out = RUN[0] * (1 - Math.exp(-t / RUN[1])) + RUN[2] * t, r = FIRST + out,
+      cx = (0.5 + Math.min(MOVE_MOST, Math.max(-MOVE_MOST, roll * MOVE + roll ** 3 * MOVE_EDGE))) * w, cy = Math.min(LOWEST, 0.5 - (HORIZON - EYE_HIGH / far) / WORLD) * h,
       wide = r / mix(WIDE, strength), hill = HEIGHT * strength ** PUNCH * Math.exp(-1.1 * wide * wide),
       size = Math.hypot(vx, vy), low = Math.min(1, r / FOOT) / Math.sqrt(1 + out / REACH), lift = size > 0 ? (LIFT * low) / size ** 0.35 : 0,
       flick = Math.hypot(rollSpeed, pitchSpeed), crest = CREST * low;
@@ -230,7 +256,7 @@ export function createPad() {
       flow += (passed / 1000) * (1 + (RUSH - 1) * Math.exp(-(now - spoke) / 1000 / RUSH_FOR));
       last = now;
       from = side;
-      if (!raw) { tape = []; swell = 0; return; }
+      if (!raw) { tape = []; swell = deep = 0; return; }
       if (voice && (begins || (voice.clarity ?? 1) >= CERTAIN)) {
         const morph = begins ? 1 : toward(MORPH);
         if (voice.pitch !== undefined) {
@@ -252,6 +278,8 @@ export function createPad() {
         loud = clamp01((db - LOUD[0]) / (LOUD[1] - LOUD[0]));
       }
       const asked = voice ? (mix(RADIUS, tone) * mix(SPREAD, tone) * mix([mix(SIZE[0], loud), mix(SIZE[1], loud)], tone * tone)) / WORLD : 0;
+      deep += ((voice ? 1 : 0) - deep) * toward(DEEPEN[voice ? 0 : 1]);
+      if (voice) reach += (loud - reach) * toward(REACH_TIME);
       swell += (asked - swell) * toward(asked > swell ? RISE_TIME : FALL_TIME);
       if (swell < 0.002) swell = 0;
 

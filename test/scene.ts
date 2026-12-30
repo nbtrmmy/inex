@@ -31,6 +31,7 @@ export function createScene(width = 500) {
       points: new THREE.Object3D(),
       add: (_x: number, _y: number, _vx: number, _vy: number, who: { owner: number }) => smoke.set(who.owner, (smoke.get(who.owner) ?? 0) + 1),
       erase: (owner: number) => smoke.delete(owner),
+      setCalm: () => {},
       avoid: () => 0,
       split: nothing,
       shock: nothing,
@@ -39,7 +40,7 @@ export function createScene(width = 500) {
       count: () => 0,
       sketch: nothing,
     }),
-    createDust: () => ({ points: new THREE.Object3D(), add: nothing, update: nothing, clear: nothing, count: () => 0 }),
+    createDust: () => ({ points: new THREE.Object3D(), add: nothing, update: nothing, flip: nothing, clear: nothing, count: () => 0 }),
     createFluidField: () => ({ points: new THREE.Object3D(), update: nothing, reset: nothing }),
     createWake: () => ({ points: new THREE.Object3D(), update: nothing, reset: nothing }),
   } as unknown as GpuParts;
