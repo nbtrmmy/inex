@@ -78,6 +78,8 @@ export function createExperience(parts: GpuParts = gpuParts) {
   function sketch(on: boolean) {
     ground?.flip(on);
     voice?.flip(on);
+    strokes.flip(on);
+    dust.flip(on);
     smoke.sketch(on);
     sketchHeads(on);
   }
@@ -99,6 +101,7 @@ export function createExperience(parts: GpuParts = gpuParts) {
     const heads = strokes.movers(dt);
     field.update(dt, t, { heads, worldW: stage.worldW });
     wake.update(dt, t, { emitters: strokes.emitters() });
+    floor.dive(strokes.divers());
     floor.update(dt, t);
     voice?.update(dt, { pixelsPerUnit: stage.pixelsPerUnit() });
     ground?.update(dt, { pixelsPerUnit: stage.pixelsPerUnit(), heads, marks: strokes.marks(), t });

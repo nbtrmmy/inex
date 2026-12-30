@@ -2,6 +2,8 @@
 export const WORLD_H = 10; // ワールドの高さ(横幅は画面比率で決まる)
 export const FLOOR_Y = -3.2; // 床の高さ。玉もしぶきも煙も、これより下へは行かない
 
+export const EDGE = 1 / 1.14; // 世界のうち、いつも画面に映っている範囲。カメラは少し寄っていて(stage.ts の ZOOM_BASE)、みんなが動くと、さらに少し寄る
+
 export const clamp = (v: number, low: number, high: number) => Math.min(high, Math.max(low, v));
 export const clamp01 = (k: number) => clamp(k, 0, 1);
 export const mix = (a: number, b: number, k: number) => a + (b - a) * k;
@@ -30,6 +32,22 @@ export const lightAt = (y: number) => mix(...DEPTH_LIGHT, nearAt(y));
 // 水面に落ちた粒を、手前と奥へ散らす。1 本の線に並ばず、水の上に広がって見える。n = 粒の番号
 export const FLOOR_SPREAD = /* glsl */ `
   float spreadAt(float y, float n) { return (fract(sin(n * 12.9898) * 43758.5453) - 0.42) * 1.7 * exp(-max(0.0, y - ${f(FLOOR_Y)}) * 2.4); }
+`;
+// 水の中のもののゆらぎ。水ごしに見ると、光が曲がって、ゆらゆら揺れて見える。wobble(GLSL)と wobbleAt は、同じ式
+const SWAY = { soft: 0.4, x: [[0.075, 1.1, 4.6, 2.3], [0.05, 2.3, -9.1, 3.1], [0.03, 7, 3, 4.2]], y: [[0.07, 5.2, 0.8, 2.7], [0.04, 10.7, -2.1, -3.6]] } as const; // soft = 水面からこの深さで、ゆらぎきる / [幅, 横の細かさ, 縦の細かさ, 速さ]
+export const wobbleAt = (x: number, y: number, t: number): [number, number] => {
+  const k = smooth(clamp01((FLOOR_Y - y) / SWAY.soft)),
+    sum = (waves: readonly (readonly number[])[]) => waves.reduce((all, [a, fx, fy, w]) => all + a * Math.sin(fx * x + fy * y + w * t), 0) * k;
+  return [x + sum(SWAY.x), y + sum(SWAY.y)];
+};
+const swayOf = (waves: readonly (readonly number[])[]) => waves.map(([a, fx, fy, w]) => `${f(a)} * sin(${f(fx)} * p.x + ${f(fy)} * p.y + ${f(w)} * t)`).join(' + ');
+export const WOBBLE = /* glsl */ `
+  vec2 wobble(vec2 p, float t) { return p + smoothstep(0.0, ${f(SWAY.soft)}, ${f(FLOOR_Y)} - p.y) * vec2(${swayOf(SWAY.x)}, ${swayOf(SWAY.y)}); }
+`;
+const DEEP = [1.7, 0.38] as const; // 水の中の暗さ [この深さで, この明るさまで]
+export const deepAt = (y: number) => mix(1, DEEP[1], smooth(clamp01((FLOOR_Y - y) / DEEP[0])));
+export const DEEP_AT = /* glsl */ `
+  float deepAt(float y) { return mix(1.0, ${f(DEEP[1])}, smoothstep(0.0, ${f(DEEP[0])}, ${f(FLOOR_Y)} - y)); }
 `;
 export const DRAW_Z = -2.9; // 描いたもの(頭・尾・粒)の、重なりの順
 

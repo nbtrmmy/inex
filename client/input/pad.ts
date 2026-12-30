@@ -16,7 +16,7 @@ const NOW = 4; // 自分の色になる、いちばん新しい点の数
 const DOT = 4; // 読み取った点の大きさ(px)
 const HORIZON = 3.4, EYE_HIGH = 6.6, EVEN = 0.45; // world.ts の HORIZON, EYE, EVEN
 // 描いた線の奥行き(strokes.ts の同じ名前の値と合わせる)。下ほど手前で太く、上ほど奥で細い。離すと、その場に残って消える
-const TOP_Y = 3.9, REACH_Y = -1.952; // スマホの上端と下端の、スクリーンでの高さ
+const TOP_Y = 5 / 1.14, REACH_Y = -TOP_Y; // スマホの上端と下端の、スクリーンでの高さ
 const NEAR_LINE = [0.55, 1.6]; // 線の太さの倍率 [いちばん奥, いちばん手前]
 const WORLD = 10; // 画面の高さを、スクリーンと同じく 10 とする(world.ts の WORLD_H)
 // 声(★ = voice-burst.ts の同じ名前の値と合わせる)
@@ -33,8 +33,8 @@ const RADIUS = [2.5, 1.05]; // ★ ふくらむ高さ(中心から、いちば�
 const SIZE = [[0.42, 1.3], [0.5, 1.8]]; // ★ それに掛ける倍率 [小さな声, 大きな声]。低い声(PULSE_SIZE), 高い声(WILD_SIZE)
 const SHARP = 0.4; // 歯の高さ(スクリーンに対する割合)。画面が縦に長いので、同じ高さだと、縦線が並んで見える
 const SPREAD = [0.95, 1.35]; // さらに掛ける倍率 [低い声, 高い声]。スクリーンでは粒が輪郭の外まで散るので、見えている縦幅を測って合わせた
-// 声の奥行き: 手前から入って、地平線へ小さくなっていく(★ ENTER は、画面からはみ出さないように、少し奥。FARTHEST は ★ REACH。CLIMB は、地平線を越えて、空へどれだけ昇るか)
-const ENTER = 0.78, FARTHEST = [3.4, 12], CLIMB = [0.75, 0.95], ALONG = 0.6, REACH_TIME = 0.2; // ★ REACH_TIME = 1 / EASE_REACH
+// 声の奥行き(★): 端の手前から入って、大きさが同じ割合で変わりながら、斜め奥の空へ流れる。波の形は崩れない
+const NEAR_BIG = 1.2, FAR_BIG = [0.62, 0.48], CLIMB = [1.3, 0.7], REACH_TIME = 0.2; // ★ REACH_TIME = 1 / EASE_REACH。FAR_BIG は [小さな声, 大きな声], CLIMB は [低い声, 高い声]
 const DEEPEN = [0.03, 0.09]; // 声が出ると奥行きがつき、静まると水平に戻る速さ(秒)
 // 1 音ごとの姿(★ と同じ測り方。ear.ts)。閉じた響き(ま・ん)では、歯が消えて、なめらかになる
 const FIZZ = 0.55; // 息の音(さ・は)で、線が細かく震える幅。本物の音の波形そのもの
@@ -43,7 +43,7 @@ const RING_PACE = 3.2; // 話し始めた瞬間に、線全体に出る山の数
 const RISE_TIME = 0.012, FALL_TIME = 0.05; // ふくらむ速さと、収まる速さ(秒)
 const FLOAT = 0.08; // 線の高さが、声の高さを追いかける速さ(秒)。線は水平のまま、全体で上下する(途中で折れると、崖のように見える)
 const MORPH = 0.025; // 波の形と細かさが、いまの声に追いつく速さ(秒)
-const EDGE = [0.04, 0.68]; // 1 本の糸にまとまっていく長さ [入口, 出口](画面の幅に対する割合)。出口は ★ THREAD と同じく、奥へ行くほど細くなる
+const EDGE = [0.04, 0.12]; // 画面の端で、1 本にまとまっていく長さ [入口, 出口](画面の幅に対する割合)
 const NEWEST = 1024; // 大きさを測る、いちばん新しい区間の長さ(サンプル数。約 21 ms)
 const CERTAIN = 0.6; // ★ 音程がこれよりはっきりしないときは、前の口の形のまま
 const SPEECH = [0.13, 0.62]; // ★ 話し声の高さの範囲
@@ -60,8 +60,8 @@ const FIRST = 0.7; // 生まれたときの半径
 const RUN = [5, 0.28, 7]; // ☆ 広がり方 [弾けて飛び出す長さ, その減速の秒数, そのあとの速さ]
 const LIFE = 1100; // 輪が消えるまでの時間(ms)
 const MOVE = 0.31; // ☆ 傾けたとき、中心が横へ動く幅(画面の幅に対する割合)
-const MOVE_EDGE = 0.13; // ☆
-const PLACES = [0.8, 4.2]; // ☆ 山の遠さ [立てて振ったとき, 寝かせて振ったとき]
+const MOVE_EDGE = 0.42, MOVE_MOST = 0.47; // ☆
+const PLACES = [0.78, 4.2]; // ☆ 山の遠さ [立てて振ったとき, 寝かせて振ったとき]
 const HOME = Math.sqrt(PLACES[0] * PLACES[1]); // まんなかの角度での遠さ
 const LOWEST = 0.84; // 輪の中心を、画面のこの高さより下へは行かせない(手前へ倒しても、輪が見えるように)
 const SQUASH = 0.72; // ☆ 斜めから見ているので、輪は縦につぶれる
@@ -149,9 +149,9 @@ export function createPad() {
   function drawVoice(now: number) {
     const seen = tape.filter((c) => flow - c.from < TRAVEL), flat = !on || (deep < 0.01 && seen.every((c) => c.size < 0.0004)), lit = flat ? 1 - back : 1;
     if (on && lit < 0.02) return; // 描いている間と振っている間は、まっすぐな線は出さない
-    const near = from > 0 ? 0 : w, y = mid * h, horizon = (0.5 - HORIZON / WORLD) * h, far = mix(FARTHEST, reach);
+    const near = from > 0 ? 0 : w, y = mid * h, horizon = (0.5 - HORIZON / WORLD) * h, far = mix(FAR_BIG, reach);
     // 道のり x(0〜1)の所の、遠さによる縮み方。声がなければ、どこも 1(まっすぐな水平の線)
-    const shrink = (x: number) => 1 + (mix([ENTER ** -ALONG, far ** -ALONG], x) ** (1 / ALONG) - 1) * deep, level = (x: number) => horizon + (y - horizon) * shrink(x) - deep * (mix(CLIMB, reach) / WORLD) * h * smooth(clamp01((x - 0.15) / 0.75));
+    const shrink = (x: number) => 1 + (mix([NEAR_BIG, far], x) - 1) * deep, level = (x: number) => horizon + (y - horizon) * shrink(x) - deep * (mix(CLIMB, tone) / WORLD) * h * smooth(clamp01((x - 0.1) / 0.9));
     let i = tape.length - 1;
     const points = flat ? [] : seen.reverse().map((c) => {
       const x = (1 - Math.exp(-(flow - c.from) / EASE)) / (1 - Math.exp(-TRAVEL / EASE));
@@ -181,7 +181,7 @@ export function createPad() {
     const far = 1 / mix([1 / PLACES[0], 1 / PLACES[1]], (away + 1) / 2),
       unit = UNIT * Math.min(w, h) * (HOME / far) ** (1 - EVEN) * (1 + 0.7 * smooth(clamp01((far - 1.5) / 2.5))), // 手前ほど大きい。奥では、スクリーンの山と同じだけ大きめ(☆ FAR_BIG)
       out = RUN[0] * (1 - Math.exp(-t / RUN[1])) + RUN[2] * t, r = FIRST + out,
-      cx = (0.5 + roll * MOVE + roll ** 3 * MOVE_EDGE) * w, cy = Math.min(LOWEST, 0.5 - (HORIZON - EYE_HIGH / far) / WORLD) * h,
+      cx = (0.5 + Math.min(MOVE_MOST, Math.max(-MOVE_MOST, roll * MOVE + roll ** 3 * MOVE_EDGE))) * w, cy = Math.min(LOWEST, 0.5 - (HORIZON - EYE_HIGH / far) / WORLD) * h,
       wide = r / mix(WIDE, strength), hill = HEIGHT * strength ** PUNCH * Math.exp(-1.1 * wide * wide),
       size = Math.hypot(vx, vy), low = Math.min(1, r / FOOT) / Math.sqrt(1 + out / REACH), lift = size > 0 ? (LIFT * low) / size ** 0.35 : 0,
       flick = Math.hypot(rollSpeed, pitchSpeed), crest = CREST * low;

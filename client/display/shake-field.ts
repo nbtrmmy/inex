@@ -34,8 +34,10 @@ const SCATTER = [0.5, 0] as const; // 新しい山が、手の場所からずれ
 const SIZE = [2.0, 4.1] as const; // 山の広がり(半径)[弱い, 強い]
 const STRETCH = 0.6; // 振った向きへ、山が長くなる割合
 const MOVE = 0.31; // 傾けたとき、山が横へ動く幅(画面の幅に対する割合)
-const MOVE_EDGE = 0.13; // いっぱいまで傾けたときだけ、さらに足す幅。画面の端まで届く(真ん中のあたりの動き方は変わらない)
-const PLACES = [0.8, 4.2] as const; // 山が立てる、いちばん手前と、いちばん奥。スマホを立てて振ると手前、寝かせて振ると奥(重力で決まる。motion.ts の away)
+const MOVE_EDGE = 0.42; // 大きく傾けるほど、さらに足す幅。8 割ほど傾ければ、画面の端まで届く(真ん中のあたりの動き方は、ほとんど変わらない)
+const MOVE_MOST = 0.47; // 山の頂上が、ここまで行く(0.46 が、画面の端)
+const MOVE_CROWD = 0.6; // 大勢のときの、左右に動く幅(1 人のときに対する割合)
+const PLACES = [0.78, 4.2] as const; // 山が立てる、いちばん手前と、いちばん奥。スマホを立てて振ると手前、寝かせて振ると奥(重力で決まる。motion.ts の away)
 const APART = 0.6; // 大勢のとき、同じ角度でも、人ごとに前後へずれる幅(重なって 1 つの山にならないように)
 const FOLLOW = 0.07; // 傾きについていく速さ(秒)。動くのは、いま振っている山だけ
 const SPIRAL = 1; // ひねったとき、尾根が渦を巻く強さ
@@ -783,7 +785,8 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     now.R = mix(SIZE[0], SIZE[1], P.power) * small;
     const wide = mix(...SIZE, 0.5) * small; // ずれる幅は、振りの強さで変えない(山が横すべりしないように)
     const q = clamp(1 + (P.site.z + now.dy * wide * P.site.k) / PLANE, PLACES[0], PLACES[1]);
-    now.at = siteOf(clamp((P.site.x + now.dx * wide * P.site.k) / q, -worldW * 0.48, worldW * 0.48), q);
+    const inner = 1 - 0.8 * (P.at.x / (worldW * MOVE_MOST)) ** 2; // 画面の端では、左右にはずらさない(山が端から離れないように)
+    now.at = siteOf(clamp((P.site.x + now.dx * inner * wide * P.site.k) / q, -worldW * 0.48, worldW * 0.48), q);
     now.long = Math.min(1, Math.hypot(...P.along) * 2.5) * mix(1, 0.5, P.crowd); // 大勢のときは、広がりすぎて重くならないように
     now.axis = Math.atan2(P.along[1], P.along[0]) / 2;
     now.twist = P.angle.twist;
@@ -824,10 +827,10 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     P.along[1] += (2 * x * y - P.along[1]) * fresh;
     const wantCrowd = 1 - Math.exp(-Math.max(0, moving - 1) / CROWD);
     P.crowd = P.fresh ? wantCrowd : P.crowd + (wantCrowd - P.crowd) * ease(dt, 0.8);
-    // 角度 → 盛り上がる場所。前後は、いつでも手前の端から奥の端まで。左右は、大勢のときは、自分の場所のまわりだけを動く
-    const range = mix(1, 0.22, P.crowd),
+    // 角度 → 盛り上がる場所。前後は、いつでも手前の端から奥の端まで。左右は、1 人なら端から端まで。大勢のときは、自分の場所を中心に、画面の半分より広く
+    const range = mix(1, MOVE_CROWD, P.crowd),
       to = {
-        x: clamp(P.home.x + (P.angle.roll * MOVE * range + P.angle.roll ** 3 * MOVE_EDGE * (1 - P.crowd)) * worldW, -worldW * 0.47, worldW * 0.47),
+        x: clamp(P.home.x + (P.angle.roll * MOVE + P.angle.roll ** 3 * MOVE_EDGE) * range * worldW, -worldW * MOVE_MOST, worldW * MOVE_MOST),
         // 1 / 遠さ が、画面での高さ。描く線と同じく、角度に合わせて、画面の下から上まで同じ割合で動く
         far: clamp(-Math.log(mix(1 / PLACES[0], 1 / PLACES[1], (P.angle.away + 1) / 2)) + clamp(Math.log(distanceAt(P.home.y, 0.9, 4) / 1.7), -1, 1) * APART * P.crowd, Math.log(PLACES[0]), Math.log(PLACES[1])),
       };
@@ -1042,7 +1045,7 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
           const y = (mapRows.z[j] - cz) / big,
             dx = (worldW * 1.1 * mapRows.q[j]) / MAP_W,
             left = dx * MAP_W * 0.5,
-            soft = clamp(Math.max(dx, (mapRows.z[Math.min(MAP_H - 1, j + 1)] - mapRows.z[Math.max(0, j - 1)]) / 2) / big / 0.27, 1, SOFTEST),
+            soft = clamp(Math.max(dx, (mapRows.z[Math.min(MAP_H - 1, j + 1)] - mapRows.z[Math.max(0, j - 1)]) / 2) / big / 0.27, 1, SOFTEST) * (1 + Math.max(0, big - 1) * smooth(clamp01((1.4 - mapRows.q[j]) / 0.5))), // 奥で生まれた大きな波が手前まで来たときは、先端をなだらかに(地図のマスの段が見えないように)
             wide = Math.sqrt(Math.max(0, to * to - y * y)),
             skip = from * from > y * y ? Math.sqrt(from * from - y * y) : 0, // 内側は、もう平ら
             x0 = Math.max(0, Math.ceil((cx - wide * big + left) / dx - 0.5)),

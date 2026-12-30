@@ -39,7 +39,7 @@ export function createScene(width = 500) {
       count: () => 0,
       sketch: nothing,
     }),
-    createDust: () => ({ points: new THREE.Object3D(), add: nothing, update: nothing, clear: nothing, count: () => 0 }),
+    createDust: () => ({ points: new THREE.Object3D(), add: nothing, update: nothing, flip: nothing, clear: nothing, count: () => 0 }),
     createFluidField: () => ({ points: new THREE.Object3D(), update: nothing, reset: nothing }),
     createWake: () => ({ points: new THREE.Object3D(), update: nothing, reset: nothing }),
   } as unknown as GpuParts;

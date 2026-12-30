@@ -1,5 +1,5 @@
 import { io, type Socket } from 'socket.io-client';
-import type { PhoneToServer, ServerToClient } from '../../shared/protocol.ts';
+import { DIRECT, type PhoneToServer, type ServerToClient } from '../../shared/protocol.ts';
 import { createExperience, type Experience } from './experience.ts';
 import { startHand } from './hand.ts';
 import { options } from './options.ts';
@@ -29,7 +29,7 @@ startHand(experience);
 if (options.info) import('./info.ts').then(({ showInfo }) => showInfo(experience));
 
 if (!options.demo) {
-  const socket: Socket<ServerToClient, PhoneToServer> = io();
+  const socket: Socket<ServerToClient, PhoneToServer> = io(DIRECT);
   socket.on('connect', () => socket.emit('join-display'));
   // スマホの参加用 QR(文字なし)。サーバーがトンネルの URL を決めたら届く
   socket.on('join-info', ({ qr }) => {

@@ -22,6 +22,7 @@ export const DENTS = 12; // 同時に見える数
 export const DENT_LIFE = 2.2; // 消えるまでの秒数
 const DENT_DEEP = 2.7; // いちばん強く当たったときの深さ
 const DENT_WIDE = [1.2, 2.15] as const; // 半径 [弱い, 強い]
+export const DENT_REACH = 2.2 * DENT_WIDE[1]; // これより離れると、谷の影響はない
 const DENT_OPEN = 0.03; // 沈みきるまでの速さ(秒)
 const DENT_HOLD = [0.35, 1.5] as const; // 閉じ始める時刻と、閉じきる時刻(秒)
 const DENT_SWELL = 0.09; // 閉じたあと、行き過ぎて盛り上がる高さ(深さに対する割合)
@@ -40,7 +41,7 @@ export const GROUND = /* glsl */ `
       vec4 d = uDents[i];
       vec2 at = vec2(g.x - d.x, (g.y - 1.0) * ${f(PLANE)});
       float wide = mix(${f(DENT_WIDE[0])}, ${f(DENT_WIDE[1])}, d.z) * (0.75 + 0.25 * (1.0 - exp(-d.y * 9.0))), r = length(at) / wide;
-      if (r > 2.2) continue;
+      if (r > 2.2) continue; // DENT_REACH
       float a = atan(at.y, at.x);
       r *= 1.0 + 0.1 * sin(a * 3.0 + d.w * 40.0) + 0.06 * sin(a * 5.0 - d.w * 70.0) + 0.035 * sin(a * 11.0 + d.w * 20.0); // きれいな円にしない
       float shut = smoothstep(${f(DENT_HOLD[0])}, ${f(DENT_HOLD[1])}, d.y), open = (1.0 - exp(-d.y / ${f(DENT_OPEN)})) * (1.0 - shut);

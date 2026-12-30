@@ -80,6 +80,18 @@ test('an upright phone raises the front mountains and a flat one the back, howev
   }
 });
 
+test('tilting the phone sideways carries the mountain to the very edge of the screen, front and back', () => {
+  for (const away of [-1, 0, 1])
+    for (const side of [-1, 1]) {
+      const { experience: e, scene, tick } = createScene(1780);
+      for (let i = 0; i < 25; i++) { e.hearShake('a', undefined, { strength: 0.8, x: 0.8 * (i % 8 < 4 ? 1 : -1), y: 0, z: 0, roll: 0.85 * side, pitch: 0, twist: 0, away }); tick(); }
+      const { data, width } = named(scene, 'shake')[0].children[1].material.uniforms.uMap.value.image;
+      let best = 0, at = 0;
+      for (let i = 0; i < data.length; i += 4) { const high = THREE.DataUtils.fromHalfFloat(data[i]); if (high > best) [best, at] = [high, (((i / 4) % width) + 0.5) / width - 0.5]; } // 地図の幅は、画面の 1.1 倍
+      assert.ok(at * 1.1 * side > 0.33 && at * 1.1 * side < 0.5, `${away} ${side}: ${at * 1.1}`);
+    }
+});
+
 test('tipping the phone away does not lift the ground in front of the back mountains', () => {
   const { experience: e, scene, tick } = createScene(1780);
   const { uTurn } = named(scene, 'shake')[0].children[1].material.uniforms;

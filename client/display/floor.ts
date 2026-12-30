@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DENTS, DENT_LIFE, GROUND } from './ground.ts';
+import { DENTS, DENT_LIFE, DENT_REACH, GROUND } from './ground.ts';
 import { EYE, FLOOR_Y, HORIZON, PLANE, f } from './world.ts';
 
 // 水面。岩の大地と同じ空間に、水平に広がる(線と声の足もとから、手前と奥へ)
@@ -16,6 +16,8 @@ const SHORE = 0.62; // 岸の線の明るさ
 
 const REFLECT_GAIN = 0.62; // 映り込みの明るさ
 const REFLECT_BLUR = 0.22; // 深いほど縦に流れる量(足もとの近くはくっきり)
+const DIVERS = 8; // 水の中にいる線のまわりで、映り込みを薄くできる数
+const DIVE_HIDE = 0.8; // どれだけ薄くするか(水の中の線と、映り込みの線が、2 本に見えないように)
 const FADE_DEPTH = 2.4; // 映り込みが透明になりきる深さ
 
 const VERT = /* glsl */ `
@@ -32,6 +34,8 @@ const FRAG = /* glsl */ `
   uniform float uT, uFloor, uGain, uBlur, uHasRefl, uHasLand;
   uniform sampler2D uRefl;
   uniform mat4 uVP;
+  uniform vec2 uDivers[${DIVERS}]; // x, 強さ
+  uniform int uDiverN;
   varying vec2 vP;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -65,7 +69,9 @@ const FRAG = /* glsl */ `
 
     // 谷の中では、沈んだ水面の上の、見えている場所まで進む。手前のふちに隠れる所は、向こう側の壁が見える
     float hx = 0.0, e = 0.04;
-    if (uDentN > 0) {
+    bool near = false; // 谷から遠い所は、計算しない
+    for (int i = 0; i < uDentN; i++) if (abs(at.x - uDents[i].x) < ${f(DENT_REACH)} && abs(at.y) < ${f(DENT_REACH * 1.6)}) near = true;
+    if (near) {
       float far = q, before = q, gap = 0.0;
       for (int i = 0; i <= 14; i++) {
         float t = q * (0.94 + 0.045 * float(i));
@@ -83,7 +89,7 @@ const FRAG = /* glsl */ `
       gl_FragDepth = 0.5 + 0.5 * depthOf(q);
     }
     float dy = uFloor - vP.y, below = max(dy, 0.0); // 足もとから下へ測った距離
-    vec2 slope = uDentN > 0 ? (hx - vec2(dentAt(g + vec2(e, 0.0)), dentAt(g + vec2(0.0, e * ${f(1 / PLANE)})))) / e : vec2(0.0);
+    vec2 slope = near ? (hx - vec2(dentAt(g + vec2(e, 0.0)), dentAt(g + vec2(0.0, e * ${f(1 / PLANE)})))) / e : vec2(0.0);
     float steep = smoothstep(0.1, 1.2, length(slope));
 
     // 岸の線: どの遠さでも、同じ細さに見える
@@ -120,7 +126,9 @@ const FRAG = /* glsl */ `
     float stretch = clamp(1.0 + 0.9 * hx, 0.55, 1.9);
     vec2 base = vec2(vP.x + disp.x + slope.x * (0.12 + below * 0.3), uFloor + (dy > 0.0 ? dy * stretch : dy) + disp.y + 0.01 - slope.y * 0.12);
     vec3 refl = reflAt(base) * 0.5 + reflAt(vec2(base.x, base.y + blur)) * 0.25 + reflAt(vec2(base.x, base.y - blur)) * 0.25;
-    refl *= uGain * fade * uHasRefl;
+    float hid = 0.0;
+    for (int i = 0; i < uDiverN; i++) { float dx = (vP.x - uDivers[i].x) / 0.9; hid = max(hid, uDivers[i].y * exp(-dx * dx)); }
+    refl *= uGain * fade * uHasRefl * (1.0 - ${f(DIVE_HIDE)} * hid);
 
     // 谷のふち: 岸と同じ、細い 1 本の線
     float rimAt = hx - 0.1, fine = max(length(vec2(dFdx(hx), dFdy(hx))) * 1.4, 0.002), rim = exp(-pow(rimAt / fine, 2.0)) * smoothstep(0.6, 0.15, fine);
@@ -153,6 +161,8 @@ export function createFloor({ worldW, land }: { worldW: number; land?: Record<st
       uGain: { value: REFLECT_GAIN },
       uBlur: { value: REFLECT_BLUR },
       uHasRefl: { value: 0 },
+      uDivers: { value: Array.from({ length: DIVERS }, () => new THREE.Vector2()) },
+      uDiverN: { value: 0 },
     },
     vertexShader: VERT,
     fragmentShader: FRAG,
@@ -200,10 +210,16 @@ export function createFloor({ worldW, land }: { worldW: number; land?: Record<st
       tones.value[i].copy(d.tone);
     });
   }
+  // 水の中にいる線の場所と、潜っている度合い(0〜1)
+  function dive(all: { x: number; k: number }[]) {
+    const some = all.slice(0, DIVERS);
+    mat.uniforms.uDiverN.value = some.length;
+    some.forEach((d, i) => mat.uniforms.uDivers.value[i].set(d.x, d.k));
+  }
   function clear() {
     live.length = 0;
     many.value = 0;
   }
-  return { mesh, resize, hit, update, clear, setReflection };
+  return { mesh, resize, hit, dive, update, clear, setReflection };
 }
 export type Floor = ReturnType<typeof createFloor>;

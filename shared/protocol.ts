@@ -63,7 +63,11 @@ export interface Frame {
 export interface PhoneToServer {
   input: (input: Input) => void;
   'join-display': () => void;
+  echo: (reply: () => void) => void; // 往復の時間を測る
 }
+
+// はじめから WebSocket でつなぐ(ふつうは、遅い方法で始めてから切り替わる。弱い電波では、それに何秒もかかる)。だめなら、遅い方法を使う
+export const DIRECT = { transports: ['websocket', 'polling'], tryAllTransports: true };
 
 export interface ServerToClient {
   assigned: (me: { hue: number }) => void;
