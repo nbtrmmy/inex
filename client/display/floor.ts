@@ -43,7 +43,7 @@ const FRAG = /* glsl */ `
     vec4 c = uVP * vec4(w, 0.0, 1.0);
     vec2 uv = c.xy * 0.5 + 0.5;
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec3(0.0);
-    return texture2D(uRefl, uv).rgb;
+    return texture2D(uRefl, uv).rgb * smoothstep(0.0, 0.14, uv.y); // 映像の端(奥の水面)で、水平に切れて見えないように溶かす
   }
   // 粒の流れと同じ渦(grain-pool.ts の CURL と同じ式)。映り込みをゆがめるのに使う
   vec2 curlN(vec2 p, float t) {

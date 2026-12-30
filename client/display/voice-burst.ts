@@ -3,7 +3,7 @@ import type { Voice } from '../../shared/protocol.ts';
 import type { Singing } from './sound.ts';
 import { toneOf, toneTex } from './tones.ts';
 import { FLOOR_Y, STAND, clamp01, f, mix, smooth } from './world.ts';
-import { BANDS, OUTLINE_GLSL, bandsOfWave, lumpOf, nextTurn, paceAt } from '../../shared/voice-shape.ts';
+import { AIM, BANDS, CLIMB, FAR_BIG, NEAR_BIG, OUTLINE_GLSL, bandsOfWave, lumpOf, nextTurn, paceAt } from '../../shared/voice-shape.ts';
 
 // 声の波。声が画面の外から流れ込み、伸びていく粒の立体を「生み出す」(もとからある形を動かすのではない)
 //  - 奥行き     : 画面の端の手前から入り、太い波のまま横切りながら、反対側の奥、地平線の上の空へ斜めに流れる。大きな声ほど、遠くまで届く
@@ -119,14 +119,13 @@ const OWN_LOUD_RANGE = 8; // いつもの大きさから、これだけ離れた
 const LOUD_CONTRAST = 1.2; // 大きい・小さいの差を、どれだけ強めるか
 const STALE = 0.3; // この秒数、声が届かなければ止まったとみなす
 
-// 奥行き: 画面の上の横の場所は変えずに、大きさだけが、入口から向こう側まで同じ割合で変わる。
-// 空間をまっすぐ斜め奥へ進むものは、ちょうどこう見える(遠近の逆数は、画面の上で直線になる)。だから、波の形は崩れない
-const NEAR_BIG = 1.2; // 入口での大きさ(1 = 線を描く面。world.ts)
-const FAR_BIG = [0.62, 0.48] as const; // 向こう側での大きさ [小さな声, 大きな声]。小さくしすぎると、波の形が見えなくなり、とげのようになる
+// 奥行きの道のり(NEAR_BIG, FAR_BIG, AIM, CLIMB)は、スマホと同じもの(shared/voice-shape.ts)
 const EASE_REACH = 5; // 届く遠さが、声の大きさを追いかける速さ(速いと、波の先が前後にがたつく)
-const CLIMB = [1.3, 0.7] as const; // 向こう側で、地平線を越えて、空へ昇る高さ(画面で) [低い声, 高い声]
 const SLANT = 0.4; // 波の厚みが、進む向きの斜めに合わせて、横へずれる割合
 const THICK = 0.06; // 波の厚みの手前側と奥側の、大きさの差
+const FRAY = 1.1; // 溶けるとき、粒がまわりへほどける広さ。小さいと、先が槍のようにとがる
+const EVEN_FAR = 0.65; // 遠くで集まった粒を、どれだけ暗くするか(大きいほど暗い)
+const MELT = 0.6; // 道のりのここから先で、波の姿のまま、粒が少しずつ減って、空へ溶ける(1 = 最後まで溶けない)
 const GRAIN_FAR = 0.45; // 粒の大きさが、遠さでどれだけ変わるか(1 = 本物の遠近のまま)
 
 // 声の高さで、波の姿が変わる。[低い声, 高い声]
@@ -213,11 +212,20 @@ const VERT = /* glsl */ `
   // 波の中の場所(道のりの向き x, 高さ y, 波の中での手前 z)→ 画面の場所
   vec2 seen(vec3 p) {
     float k = clamp((p.x / uW + 0.52) / 1.05, -0.1, 1.1);
-    big = mix(${f(NEAR_BIG)}, info(${4 + PULSES}).z, k) * (1.0 + ${f(THICK)} * clamp(p.z, -4.0, 4.0));
-    float climb = ${byPitch(CLIMB, 'tone')} * smoothstep(0.1, 1.0, k);
-    return standAt(vec2(p.x / big + p.z * ${f(SLANT)}, p.y + climb / big), 1.0 / big, uFlip);
+    // 道のりの上では、同じ割合ずつ小さくなる。そのとき画面では、大きさと場所がまっすぐ対応する(空間を、まっすぐ奥へ進むものと同じ)
+    float end = info(${4 + PULSES}).z, here = ${f(NEAR_BIG)} * pow(end / ${f(NEAR_BIG)}, k), gone = (${f(NEAR_BIG)} - here) / (${f(NEAR_BIG)} - end);
+    float x = mix(-0.52, mix(${f(AIM[0])}, ${f(AIM[1])}, fract(phase * 5.7)), gone) * uW;
+    big = here * (1.0 + ${f(THICK)} * clamp(p.z, -4.0, 4.0));
+    return standAt(vec2(x / big + p.z * ${f(SLANT)}, p.y + ${byPitch(CLIMB, 'tone')} * gone / big), 1.0 / big, uFlip);
   }
   float grainAt() { return pow(big, ${f(GRAIN_FAR)}); } // 遠さによる、粒の大きさ
+  // 遠くでは粒が集まるので、その分だけ暗くして、面の明るさをそろえる(白いかたまりにしない)
+  float evenAt() { return pow(min(big * ${f(1 / NEAR_BIG)}, 1.0), ${f(EVEN_FAR)}); }
+  vec3 fray(float s, vec3 rnd) { float k = smoothstep(${f(MELT - 0.1)}, 1.0, s); return rnd * length(rnd) * k * k * ${f(FRAY)}; }
+  // 向こう側で溶ける: 粒ごとに、消える所が違う
+  float melt(float s, float dice) { float last = mix(${f(MELT)}, 1.0, dice); return 1.0 - smoothstep(last - 0.08, last, s); }
+  // 画面の上の端で切れて見えないように、溶かす
+  float underTop(float y) { return 1.0 - smoothstep(${f(TOP - 0.3)} - min(big, 1.0), ${f(TOP)}, y); }
   // 流れの時間 b に入ってきた声。目盛りの間はなめらかにつなぐ
   vec4 heard(float b, int cell) {
     float k = max(b, 0.0) / ${f(STEP)}, i = floor(k);
@@ -337,9 +345,10 @@ const VERT = /* glsl */ `
     vA = ${byPitch(RIM_LIGHT, 'swell')} * show * mix(1.0, 0.25 + 1.5 * puffs, ${f(RIM_PUFF)}) * mix(1.0, 0.9, away) * mix(0.5, 1.3, r2.z) * (1.0 + 0.3 * hit);
     vA *= mix(0.45, 1.0, smoothstep(0.0, 0.45, high)); // 細い所は、上下の縁と中が重なるので、白くつぶれないように
     vA *= (1.0 - 0.35 * wild) * burstLight(gone);
+    to += fray(s, r2.zxw * 2.0 - 1.0);
     vec2 spot = seen(to);
-    vA *= 1.0 - smoothstep(${f(TOP - 1.3)}, ${f(TOP)}, spot.y); // 画面の上の端では、波と一緒に溶ける
-    vA *= smoothstep(0.0, 0.05, s) * (1.0 - smoothstep(0.86, 1.0, s)) * smoothstep(0.0, 0.18, b) * smoothstep(0.02, 0.5, h.y);
+    vA *= underTop(spot.y) * evenAt();
+    vA *= smoothstep(0.0, 0.05, s) * melt(s, fract(aSeed.y * 43.0)) * smoothstep(0.0, 0.18, b) * smoothstep(0.02, 0.5, h.y);
     vA *= smoothstep(${f(FLOOR_Y)}, ${f(FLOOR_Y + 0.6)}, to.y);
     float small = uPx * mix(${f(DUST_SIZE[0])}, ${f(DUST_SIZE[1])}, r2.w) * grainAt();
     gl_PointSize = max(1.0, small);
@@ -428,6 +437,7 @@ const VERT = /* glsl */ `
     p.x -= far * 0.35;
     p.y += ${byPitch(CENTER_Y, 'tone')} + B.x - ${f(WILD_DROP)} * wild * puff;
     p.x += ahead * 1.05 * uW; // 慣性
+    p += fray(along(a) + ahead, rnd);
     vec2 spot = seen(p); // 右から入る波は、左右が逆
 
     // 光の向き + ふちの光 + 裏側は暗く。これで立体に見える
@@ -445,9 +455,9 @@ const VERT = /* glsl */ `
     vA *= mix(1.0, smoothstep(0.0, 0.2, abs(wild - ${f(CORE_AT)})), inner) * mix(1.0, ${f(CORE_LIGHT)}, core);
     vA *= clamp(0.35 + 0.65 * puff, 0.5, 1.0); // くびれには粒が集まるので、抑える
     vA *= smoothstep(0.0, 0.18, b) * smoothstep(0.02, 0.5, h.y); // 先頭と、声の切れ目は、やわらかく
-    vA *= open * (1.0 - smoothstep(0.86, 1.0, along(a) + ahead)); // 向こう側で溶ける
+    vA *= open * melt(along(a) + ahead, fract(aSeed.z * 43.0)); // 向こう側で溶ける
     vA *= smoothstep(${f(FLOOR_Y)}, ${f(FLOOR_Y + 0.6)}, p.y); // 水面へ届く前に消える
-    vA *= 1.0 - smoothstep(${f(TOP - 1.3)}, ${f(TOP)}, spot.y); // 画面の上の端で切れて見えないように、溶かす
+    vA *= underTop(spot.y) * evenAt();
     vA *= (0.5 + 0.5 * fract(aSeed.y * 19.0)) * burstLight(gone);
     vTone = mix(vTone, person, mix(${f(TONE_MIX[0])}, ${f(TONE_MIX[1])}, smoothstep(0.45, 0.95, 1.0 - min(abs(n.z), 1.0)))); // 縁ほど、その人の色
     float size = uPx * grainAt() * mix(0.0095, 0.0135, fract(aSeed.x * 29.0)) * (1.0 - 0.2 * own4.x); // どの粒もほぼ同じ細かさ

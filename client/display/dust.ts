@@ -35,7 +35,10 @@ const STEP = /* glsl */ `
       // 泡: 水の抵抗ですぐ遅くなり、ゆらゆら昇って、水面で消える
       m.zw = m.zw * exp(-4.5 * uDt) + (curl(m.xy * 1.3, uTime * 0.6) * 0.9 + vec2(0.0, -g * ${f(BUBBLE_RISE * 4.5)})) * uDt;
       m.xy += m.zw * uDt;
-      if (m.y > ${f(FLOOR_Y - 0.02)}) { m.y = ${f(FLOOR_Y - 0.02)}; m.zw = vec2(m.z, 0.0); extra.x += uDt * 5.0; }
+      // 消える高さは、粒ごとに違う(そろうと、水平な点線に見える)
+      float dice = fract(sin(dot(vec2(cell), vec2(12.9898, 78.233))) * 43758.5453);
+      if (m.y > ${f(FLOOR_Y - 0.03)} - 0.8 * dice) extra.x += uDt * 5.0;
+      if (m.y > ${f(FLOOR_Y - 0.02)}) { m.y = 9999.0; extra.x = birth.x; }
       return;
     }
     if (g > 0.0) {

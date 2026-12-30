@@ -99,7 +99,8 @@ export function createExperience(parts: GpuParts = gpuParts) {
     smoke.update(dt, t);
     dust.update(dt, t);
     const heads = strokes.movers(dt);
-    field.update(dt, t, { heads, worldW: stage.worldW });
+    // 水の中の指は、水の上の空気をかき混ぜない
+    field.update(dt, t, { heads: heads.filter((head) => !head.wet), worldW: stage.worldW });
     wake.update(dt, t, { emitters: strokes.emitters() });
     floor.dive(strokes.divers());
     floor.update(dt, t);

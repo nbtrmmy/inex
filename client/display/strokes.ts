@@ -35,7 +35,7 @@ const CROSS_GAP = 220; // 続けて跳ねない時間(ms)
 const CROSS_FAST = 26; // この速さで越えたとき、いちばん強く跳ねる
 const CROSS_IN = [0.24, 1] as const, // 入るときの強さ [そっと, 速く]。1 = 上から落ちたとき
   CROSS_OUT = [0.12, 0.5] as const; // 出るとき
-const WET_THICK = 1.5; // 水の中の線の、いちばん太い所(太いと、曲がり角が白い玉に見える)
+const WET_THICK = 1.15; // 水の中の線の、いちばん太い所(太いと、平たい帯に見える)
 const BUBBLES = [130, 85] as const; // 水の中の線から出る泡 [1 秒に, 1 進むごとに]
 // 大勢が描いているとき。重なって真っ白につぶれないように、全員を同じだけ控えめにする [いちばん混んだときの、1 人のときに対する割合]
 const CROWD = 9; // 何人くらいから控えめになるか(大きいほどゆっくり)
@@ -239,6 +239,7 @@ export interface Mover {
   pos: { x: number; y: number };
   vel: { x: number; y: number };
   tone: number;
+  wet?: boolean; // 水の中にいる
 }
 
 interface Deps {
@@ -295,7 +296,6 @@ const ENGRAVE_FRAG = /* glsl */ `
     float kf = smoothstep(${ENGRAVE_FADE_START.toFixed(2)}, ${ENGRAVE_LIFE.toFixed(2)}, vAge);
     float d = length(vec2(vSide, vCap)); // 線の中心からの距離。先端では、先へも同じように薄れて、丸く閉じる
     float r = ${(ENGRAVE_W / ENGRAVE_GLOW).toFixed(3)};
-    float core = 1.0 - smoothstep(r * 0.75, r, d);
     float halo = exp(-d * d * 6.0) * (1.0 - smoothstep(0.7, 1.0, d));
     vec3 col;
     // 消えるとき: ふちの光が先にやわらかく薄れ、芯は粒が抜けるように少しずつ穴が増え、明るさもなめらかに下がる
@@ -303,13 +303,14 @@ const ENGRAVE_FRAG = /* glsl */ `
     // 水面より下へ入る度合い(0..1)。境目はなめらかにつなぐ
     float dep = max(${FLOOR_Y.toFixed(3)} - vY, 0.0);
     float inW = smoothstep(0.0, 0.3, dep);
+    float core = 1.0 - smoothstep(r * mix(0.75, 0.1, inW), r * mix(1.0, 1.25, inW), d); // 水の中では、芯のふちもにじむ
     // 水の上: 粒が抜けるように穴が増える(同時に煙の粒が湧く)。水の中: 穴は作らず、なめらかに薄れる(穴だけ残るとギザギザに見えるため)
     float keep = mix(step(h, 1.0 - kf), 1.0 - kf, inW);
     float swell = mix(1.0 + 0.5 * sin(kf * 3.14159), 1.0, inW); // ほどける瞬間、ふわっとふくらむ
-    col = (vec3(core * (${ENGRAVE_CORE.toFixed(2)} + ${ENGRAVE_HOT.toFixed(2)} * heat) * (1.0 - 0.4 * inW)) + uTint * halo * (0.28 + 0.4 * heat)) * keep * swell * mix(1.0, ${ENGRAVE_REST.toFixed(2)}, smoothstep(0.25, 1.2, vAge));
-    // 水面より下: 水ごしに見える。その人の色に染まり、深いほど暗く、光の網のように明るさが揺れる
+    col = (vec3(core * (${ENGRAVE_CORE.toFixed(2)} + ${ENGRAVE_HOT.toFixed(2)} * heat) * (1.0 - 0.35 * inW)) * mix(vec3(1.0), uTint, 0.45 * inW) + uTint * halo * (0.28 + 0.4 * heat)) * keep * swell * mix(1.0, ${ENGRAVE_REST.toFixed(2)}, smoothstep(0.25, 1.2, vAge));
+    // 水面より下: 水ごしに見える。線の形はそのままに、その人の色が少し混ざり、深いほど暗く、光の網のように明るさが揺れる
     float web = sin(vAt.x * 5.3 + vAt.y * 3.1 + uClock * 2.4) * sin(vAt.x * 2.7 - vAt.y * 6.7 - uClock * 1.7);
-    col *= mix(vec3(1.0), uTint * uTint * (0.95 + 0.5 * web), inW) * deepAt(vY);
+    col *= mix(1.0, 0.9 + 0.6 * web, inW) * deepAt(vY);
     col *= 1.0 - uFlip * smoothstep(0.0, 0.04, dep); // 水に映るのは、水の上だけ
     gl_FragColor = vec4(col * vB * uShare * uCalm, 1.0);
     #include <colorspace_fragment>

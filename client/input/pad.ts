@@ -1,5 +1,5 @@
 import type { Voice } from '../../shared/protocol.ts';
-import { BANDS, lumpOf, nextTurn, outlineAt, paceAt } from '../../shared/voice-shape.ts';
+import { AIM, CLIMB, FAR_BIG, wayAt, BANDS, lumpOf, nextTurn, outlineAt, paceAt } from '../../shared/voice-shape.ts';
 import type { Hand } from './motion.ts';
 
 // スマホの画面 = スクリーンの、線だけの姿。ここにあるのは測ったままの信号だけで、色・粒・光になるのは、スクリーンへ届いてから。
@@ -33,8 +33,8 @@ const RADIUS = [2.5, 1.05]; // ★ ふくらむ高さ(中心から、いちば�
 const SIZE = [[0.42, 1.3], [0.5, 1.8]]; // ★ それに掛ける倍率 [小さな声, 大きな声]。低い声(PULSE_SIZE), 高い声(WILD_SIZE)
 const SHARP = 0.4; // 歯の高さ(スクリーンに対する割合)。画面が縦に長いので、同じ高さだと、縦線が並んで見える
 const SPREAD = [0.95, 1.35]; // さらに掛ける倍率 [低い声, 高い声]。スクリーンでは粒が輪郭の外まで散るので、見えている縦幅を測って合わせた
-// 声の奥行き(★): 端の手前から入って、大きさが同じ割合で変わりながら、斜め奥の空へ流れる。波の形は崩れない
-const NEAR_BIG = 1.2, FAR_BIG = [0.62, 0.48], CLIMB = [1.3, 0.7], REACH_TIME = 0.2; // ★ REACH_TIME = 1 / EASE_REACH。FAR_BIG は [小さな声, 大きな声], CLIMB は [低い声, 高い声]
+// 声の奥行き: 端の手前から入って、形はそのまま小さくなりながら、まん中あたりの奥の空へ抜ける。道のりはスクリーンと同じもの(wayAt)
+const MIDDLE = 0.5 + (AIM[0] + AIM[1]) / 2, REACH_TIME = 0.2; // 抜ける先(スクリーンの、人ごとの幅の真ん中) / 1 ÷ EASE_REACH(★)
 const DEEPEN = [0.03, 0.09]; // 声が出ると奥行きがつき、静まると水平に戻る速さ(秒)
 // 1 音ごとの姿(★ と同じ測り方。ear.ts)。閉じた響き(ま・ん)では、歯が消えて、なめらかになる
 const FIZZ = 0.55; // 息の音(さ・は)で、線が細かく震える幅。本物の音の波形そのもの
@@ -80,7 +80,7 @@ type Column = { at: number; from: number; turn: number; bands: number[]; size: n
 type Ring = { hand: Hand; arm: number };
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
-const mix = ([a, b]: number[], k: number) => a + (b - a) * k;
+const mix = ([a, b]: readonly number[], k: number) => a + (b - a) * k;
 const smooth = (k: number) => k * k * (3 - 2 * k);
 const gray = (n: number) => `rgb(${Math.round(n)} ${Math.round(n)} ${Math.round(n)})`;
 // スクリーンで光る色と同じ(tones.ts の glowOf)。青や紫も、同じ明るさに見えるようにそろえる
@@ -151,7 +151,9 @@ export function createPad() {
     if (on && lit < 0.02) return; // 描いている間と振っている間は、まっすぐな線は出さない
     const near = from > 0 ? 0 : w, y = mid * h, horizon = (0.5 - HORIZON / WORLD) * h, far = mix(FAR_BIG, reach);
     // 道のり x(0〜1)の所の、遠さによる縮み方。声がなければ、どこも 1(まっすぐな水平の線)
-    const shrink = (x: number) => 1 + (mix([NEAR_BIG, far], x) - 1) * deep, level = (x: number) => horizon + (y - horizon) * shrink(x) - deep * (mix(CLIMB, tone) / WORLD) * h * smooth(clamp01((x - 0.1) / 0.9));
+    const shrink = (x: number) => mix([1, wayAt(x, far).big], deep),
+      place = (x: number) => { const at = mix([x, MIDDLE * wayAt(x, far).gone], deep); return (from > 0 ? at : 1 - at) * w; },
+      level = (x: number) => horizon + (y - horizon) * shrink(x) - deep * (mix(CLIMB, tone) / WORLD) * h * wayAt(x, far).gone;
     let i = tape.length - 1;
     const points = flat ? [] : seen.reverse().map((c) => {
       const x = (1 - Math.exp(-(flow - c.from) / EASE)) / (1 - Math.exp(-TRAVEL / EASE));
@@ -159,7 +161,7 @@ export function createPad() {
       while (i > 0 && tape[i].at > now - x * SWEEP * 1000) i--;
       const base = level(x), size = shrink(x) * tape[i].size * smooth(clamp01(x / EDGE[0])) * smooth(clamp01((1 - x) / EDGE[1])) * h;
       const body = size * c.lump * (1 - 0.6 * c.breath), sharp = SHARP * (1 - c.hum), extra = size * (FIZZ * c.breath * c.fizz + SPLIT * c.split);
-      return [(from > 0 ? x : 1 - x) * w, base, body * outlineAt(c.bands, c.turn, sharp) + extra, body * outlineAt(c.bands, c.turn - TWIST, sharp) - size * SPLIT * c.split + size * FIZZ * c.breath * c.fizz];
+      return [place(x), base, body * outlineAt(c.bands, c.turn, sharp) + extra, body * outlineAt(c.bands, c.turn - TWIST, sharp) - size * SPLIT * c.split + size * FIZZ * c.breath * c.fizz];
     });
     if (!on) g.setLineDash([6, 8]);
     for (let k = flat ? 0 : LINES - 1; k >= 0; k--) {
@@ -169,7 +171,7 @@ export function createPad() {
       g.beginPath();
       g.moveTo(near, flat ? y : level(0));
       for (const [x, base, one, two] of points) g.lineTo(x, base - one - (two - one) * u);
-      g.lineTo(w - near, flat ? y : level(1));
+      g.lineTo(flat ? w - near : place(1), flat ? y : level(1));
       g.stroke();
     }
     g.globalAlpha = 1;

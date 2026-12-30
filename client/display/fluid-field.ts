@@ -222,6 +222,7 @@ interface Mover {
   pos: { x: number; y: number };
   vel: { x: number; y: number };
   tone?: number;
+  wet?: boolean;
 }
 interface Field {
   points: THREE.Object3D;

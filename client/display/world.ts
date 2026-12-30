@@ -33,8 +33,9 @@ export const lightAt = (y: number) => mix(...DEPTH_LIGHT, nearAt(y));
 export const FLOOR_SPREAD = /* glsl */ `
   float spreadAt(float y, float n) { return (fract(sin(n * 12.9898) * 43758.5453) - 0.42) * 1.7 * exp(-max(0.0, y - ${f(FLOOR_Y)}) * 2.4); }
 `;
-// 水の中のもののゆらぎ。水ごしに見ると、光が曲がって、ゆらゆら揺れて見える。wobble(GLSL)と wobbleAt は、同じ式
-const SWAY = { soft: 0.4, x: [[0.075, 1.1, 4.6, 2.3], [0.05, 2.3, -9.1, 3.1], [0.03, 7, 3, 4.2]], y: [[0.07, 5.2, 0.8, 2.7], [0.04, 10.7, -2.1, -3.6]] } as const; // soft = 水面からこの深さで、ゆらぎきる / [幅, 横の細かさ, 縦の細かさ, 速さ]
+// 水の中のもののゆらぎ。水ごしに見ると、ゆったり揺れて見える。波が短いと、線がくねって芋虫のように見えるので、長い波だけ。
+// wobble(GLSL)と wobbleAt は、同じ式
+export const SWAY = { soft: 0.6, x: [[0.1, 0.5, 1.5, 1.3], [0.05, 0.9, -1.9, 1.9]], y: [[0.11, 1.15, 0.6, 1.5], [0.05, 1.9, -0.9, -2.1]] } as const; // soft = 水面からこの深さで、ゆらぎきる / [幅, 横の細かさ, 縦の細かさ, 速さ]
 export const wobbleAt = (x: number, y: number, t: number): [number, number] => {
   const k = smooth(clamp01((FLOOR_Y - y) / SWAY.soft)),
     sum = (waves: readonly (readonly number[])[]) => waves.reduce((all, [a, fx, fy, w]) => all + a * Math.sin(fx * x + fy * y + w * t), 0) * k;
