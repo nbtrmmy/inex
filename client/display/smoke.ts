@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CURL, HASH, LIT, createGrainPool, type Lights } from './grain-pool.ts';
-import { DRAW_Z, FLOOR_Y, LIGHT_AT, WORLD_H, clamp, f } from './world.ts';
+import { DRAW_Z, FLOOR_Y, LIGHT_AT, FLOOR_SPREAD, WORLD_H, clamp, f } from './world.ts';
 
 // 煙の跡(参考: TouchDesigner の流体の映像)。
 // 通った道から細かい粒が煙のように湧き、渦(カールノイズの流れ)に乗って広がってから、ふわっと消える。
@@ -100,6 +100,7 @@ const DRAW = /* glsl */ `
   ${HASH}
   ${LIT}
   ${LIGHT_AT}
+  ${FLOOR_SPREAD}
   const vec3 BACK = vec3(0.0075);
   void draw(vec4 m, vec4 extra, vec4 birth, vec4 birth2, int id) {
     float copy = float(gl_InstanceID), age = uNow - birth.x, old = age - birth.y, n = float(id);
@@ -111,6 +112,7 @@ const DRAW = /* glsl */ `
     float sink = smoothstep(0.0, 1.0, old / ${f(RECEDE)}), fade = smoothstep(${f(FADE_START)}, ${f(LIFE)}, old);
     col *= (1.0 + depth * 0.45) * 1.3 * mix(1.0, ${f(SINK_LIGHT)}, sink) * (1.0 - fade);
     vec2 at = m.xy + depth * uPar;
+    at.y += spreadAt(m.y, n);
     if (copy > 0.5) at += (fract(sin(vec2(depth * 91.7 + copy * 13.1, depth * 57.3 + copy * 7.7)) * 43758.5453) - 0.5) * 0.12;
     float spark = copy < 0.5 ? step(0.9, fract(depth * 137.0)) : 0.0; // 約 1 割は大きくきらめく粒
     float size = uPx * (1.0 + depth * 0.5) * (1.0 + 1.2 * spark) * mix(1.0, ${f(SINK_SIZE)}, sink) * (1.0 + 0.5 * fade);

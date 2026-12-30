@@ -36,7 +36,7 @@ const SPRING_DAMP = 0.85; // 減衰(1 で行き過ぎなし。小さいほどび
 const GLIDE_REACH = 0.01; // 離した瞬間の速さ × この秒数ぶん先まで流れる(大きいほど遠く)
 const GLIDE_STOP = 0.15; // この速さまで落ちたら終わり
 const GLIDE_MAX = 900; // 最長で流れる時間(ms)
-const FAST = 30; // この速さ(ワールド単位/秒)以上を「速い」とする
+const FAST = 20; // この速さ(ワールド単位/秒)以上を「速い」とする。スマホの横いっぱい(約 3)を 0.15 秒で払うくらい
 const MAX_STROKE_POINTS = 4000,
   MAX_STROKES = 150; // 50人が同時に描いても、すぐには消えない数
 const HEAD_R = 0.32; // 彗星の頭(光の塊)の大きさ。指で触っている部分なので大きく見せる
@@ -60,16 +60,19 @@ const LINE_CAP = 0.6; // ゆっくり離したときの「止め」: 抜きを�
 // 筆のような太さ: ゆっくり動かすと太く(墨をたっぷり含んだ筆)、速いと細く(かすれた払い)、止まって溜めるとさらに太る
 const BRUSH_THICK = 3.8,
   BRUSH_THIN = 1.0; // いちばん細い所は、ライトセーバーのような一定の太さ(1 = 基本の太さ)。筆らしさは、太い方を太くして出す // ゆっくり / 速いときの太さの倍率
+const BRUSH_OPEN = 0.9; // 1 進むごとに、どれだけ太くなれるか
 const BRUSH_DWELL = 0.7; // 止まって溜めたときに足される太さ
 const BRUSH_FOLLOW = 5; // 太くなる速さ(小さいほど、筆圧がゆっくり戻る)
 const BRUSH_FLICK = 18; // 細くなる速さ(大きいほど、はじく瞬間に一気に細くなる)
-const BRUSH_ACC = 140; // この加速(ワールド単位/秒²)で、はじく動きとして最大に効く
+const BRUSH_ACC = 100; // この加速(ワールド単位/秒²)で、はじく動きとして最大に効く
 const BRUSH_ACC_THIN = 0.3; // はじく(加速する)ほど、さらに細くなる割合
 const BRUSH_IN = 0.2; // 入り: 細い線でも、この距離をかけて丸く始まる
 const HARAI_LEN = 2.4; // 速く離したときの「払い」: 抜きを、この距離だけ長く、鋭くすぼめる
 // 上下の世界(床は floor.js の FLOOR_Y)。下へ放ると落ちて飛び散り、上へ放つとフワッとほどける
 const GRAVITY = 28; // 落ちる加速(ワールド単位/秒²)
 const FLING = 7; // 離す瞬間の縦の速さがこれ以上で、放ったことにする(下 = 落下, 上 = 浮上)
+const FLING_LEN = 1.2; // 放ったとみなすのは、終わりのこの長さが、まっすぐなときだけ(円や字の終わりの勢いでは、飛んでいかない)
+const FLING_STRAIGHT = 0.975; // まっすぐさ(両端の距離 ÷ 道のり)
 const RISE_BUOY = 3; // 浮上中の浮力
 const RISE_V_MAX = 12; // 浮上の初速の上限(画面の外まで飛ばない)
 const RISE_TIME = 1.8; // 浮上してほどけきるまでの秒数
@@ -98,14 +101,14 @@ const WAKE_RATE = 1100; // 最高速のとき、1 秒あたりに出す粒の数
 const WAKE_GRAV = 0.02; // 航跡の粒の重力(ほぼ 0。遅くなったら渦の流れに乗り移る道を使うための値)
 // 線から吹き出す粒: 描いている間ずっと、刻まれたばかりの線の両側から、その人の色の粒が、進む向きと逆へ流れ出る
 const RIM_RATE = [1300, 7000] as const; // 1 秒あたりの粒の数 [ゆっくり, 速い]
-const RIM_FULL = 16; // この速さ(ワールド単位/秒)で、いちばん多くなる
+const RIM_FULL = 12; // この速さ(ワールド単位/秒)で、いちばん多くなる
 const RIM_BACK = 0.55; // 吹き出すのは、線が刻まれてから、この秒数の間
 const RIM_OUT = [0.7, 7.5] as const; // 線から離れていく速さ [ふつうの粒, いちばん遠くへ飛ぶ粒]
 const RIM_TONE = 0.8; // その人の色になる粒の割合
-const PUSH_MIN = 8; // この速さから、まわりの煙を左右へ割る
+const PUSH_MIN = 6; // この速さから、まわりの煙を左右へ割る
 const PUSH_R = 2.6; // 煙を割る範囲(玉の半径に対する倍率)
 const STRIKE_ACC = 0.45; // この加速(0..1)以上ではじいたとき、衝撃を出す
-const STRIKE_MIN_SPEED = 9; // 衝撃が出る最低の速さ
+const STRIKE_MIN_SPEED = 7; // 衝撃が出る最低の速さ
 const STRIKE_GAP = 320; // 衝撃の最短の間隔(ms)
 const TURN_FULL = 14; // この速さ(ラジアン/秒)で曲がったら、音のうねりが最大
 const FLICK_FROM = 0.22; // この速さ(FAST = 1)以上で離したら、放った音を鳴らす
@@ -297,8 +300,20 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     sc = new THREE.Vector3(),
     ps = new THREE.Vector3(),
     tmpB = new THREE.Color();
-  // 入力は 0..1 の座標。ワールド座標に変換する
-  const toWorld = (x: number, y: number) => new THREE.Vector3((x - 0.5) * stage.worldW, TOP_Y + (REACH_Y - TOP_Y) * y, 0);
+  // 入力は 0..1 の座標。ワールド座標に変換する。縦は、スマホの上端〜下端が、そのまま高さになる。
+  // 横は、触れた場所だけが画面の端から端へ対応し(左端に触れれば、画面の左端)、そこから先は、縦と同じ縮尺で動く。だから円は円のまま。
+  // 前の線がまだ光っている間に描き足した線は、前の線と同じ基準で置く(目・鼻・口が、ばらばらの場所に離れない)
+  const anchors = new Map<string, { x: number; from: number; until: number }>(); // x = 触れた場所(0..1), from = その、画面での場所, until = いつまで使うか
+  function toWorld(sourceId: string, { x, y, ratio }: { x: number; y: number; ratio?: number }, begins: boolean) {
+    const wide = stage.worldW,
+      now = performance.now(),
+      high = TOP_Y + (REACH_Y - TOP_Y) * y;
+    if (!ratio) return new THREE.Vector3((x - 0.5) * wide, high, 0); // 画面の中で試すとき(マウスの真下に出す)
+    let anchor = anchors.get(sourceId);
+    if (!anchor || (begins && now > anchor.until)) anchors.set(sourceId, (anchor = { x, from: (x - 0.5) * wide, until: 0 }));
+    anchor.until = now + ENGRAVE_LIFE * 1000;
+    return new THREE.Vector3(anchor.from + (x - anchor.x) * Math.min(wide, ratio * (TOP_Y - REACH_Y)), high, 0);
+  }
   function ownerOf(sourceId: string) {
     if (!owners.has(sourceId)) owners.set(sourceId, owners.size + 1);
     return owners.get(sourceId)!;
@@ -439,6 +454,19 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     }
     return s;
   }
+  // 終わりの FLING_LEN が、縦にまっすぐか
+  function flung(s: Stroke) {
+    const path = [...s.pts.map(({ x, y }) => ({ x, y })), { x: s.pos.x, y: s.pos.y }, ...s.ahead.map(({ x, y }) => ({ x, y }))], end = path[path.length - 1];
+    let i = path.length - 1,
+      long = 0;
+    while (i > 0 && long < FLING_LEN) {
+      long += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+      i--;
+    }
+    const wide = end.x - path[i].x,
+      high = end.y - path[i].y;
+    return long > FLING_LEN * 0.6 && Math.hypot(wide, high) > FLING_STRAIGHT * long && Math.abs(high) > Math.abs(wide);
+  }
   function glideStroke(s: Stroke) {
     if (!s.active || s.gliding) return;
     // 縦へ強く放ったとき: 下 = 落ちる, 上 = フワッと浮いてほどける。それ以外は、勢いで少し滑って終わる
@@ -446,7 +474,7 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
       sp = Math.hypot(s.mv.x, s.mv.y);
     s.endFast = clamp01(sp / FAST); // 速く離すほど、鋭い払いで終わる
     if (s.endFast > FLICK_FROM) sound.flick(...heardAt(s), s.mv.x / sp, s.endFast);
-    if (Math.abs(vy) > FLING && Math.abs(vy) > 0.55 * sp) {
+    if (Math.abs(vy) > FLING && Math.abs(vy) > 0.55 * sp && flung(s)) {
       if (vy < 0) s.mode = 'fall';
       else {
         s.mode = 'rise';
@@ -468,8 +496,8 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     s.plunge = false;
     s.ended = performance.now();
     // 抜きをすぼめるので、終わりから endLen の範囲を作り直す。速く離したら長く鋭く(払い)、ゆっくりなら短くまるく(止め)
-    s.endLen = LINE_CAP + HARAI_LEN * s.endFast;
     const endC = s.pts.length ? s.pts[s.pts.length - 1].c : 0;
+    s.endLen = Math.min(LINE_CAP + HARAI_LEN * s.endFast, 0.05 + endC * 0.45); // 短い線が、まるごと細く消えてしまわないように
     let k = s.pts.length - 1;
     while (k > 0 && endC - s.pts[k].c < s.endLen) k--;
     s.lineFrom = Math.max(0, k);
@@ -575,8 +603,11 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
       const fast = Math.min(1, s.speed / FAST),
         slow = 1 - fast;
       // 筆圧: ゆっくりで太く、速いと細く、止まって溜めるとさらに太く。少し遅れて追いかける
-      const bwT =
-        BRUSH_THICK + (BRUSH_THIN - BRUSH_THICK) * smooth(clamp01(fast * 1.9)) + BRUSH_DWELL * clamp01(s.dwell / 2);
+      // 描き始めは細く、進むほど太くなれる(目や点のような小さい線が、太さでつぶれないように)
+      const bwT = Math.min(
+        BRUSH_THIN + BRUSH_OPEN * (s.pts.at(-1)?.c ?? 0) + BRUSH_DWELL * clamp01(s.dwell / 2),
+        BRUSH_THICK + (BRUSH_THIN - BRUSH_THICK) * smooth(clamp01(fast * 1.9)) + BRUSH_DWELL * clamp01(s.dwell / 2),
+      );
       // はじく: 速さが上がっている間は、始点が太いまま、先へ向かってぐっと細くなる(本物の筆の払い)
       const acc = clamp01((s.speed - s.prevSp) / Math.max(dt, 1e-3) / BRUSH_ACC);
       s.prevSp = s.speed;
@@ -1069,13 +1100,14 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     if (d.type === 'clear') return clear(sourceId);
     if (d.type === 'end') {
       if (!current) return;
-      current.ahead.push(toWorld(d.x, d.y));
+      current.ahead.push(toWorld(sourceId, d, false));
       glideStroke(current); // すぐには終わらず、勢いで少し滑ってから終わる
       active.delete(sourceId);
       return;
     }
-    const p = toWorld(d.x, d.y);
-    if (d.type === 'start' || !current) {
+    const begins = d.type === 'start' || !current,
+      p = toWorld(sourceId, d, begins);
+    if (begins) {
       // 描いている途中から届き始めても(画面をあとから開いた・つなぎ直した)、そこから描く
       if (current) endStroke(current);
       const s = newStroke(p, sourceId, hue);
@@ -1090,6 +1122,7 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     const s = active.get(sourceId);
     if (s) endStroke(s);
     active.delete(sourceId);
+    anchors.delete(sourceId);
   }
   // ある端末の線と煙だけを消す
   function clear(sourceId: string) {
@@ -1099,6 +1132,7 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
       strokes.splice(i, 1);
     }
     active.delete(sourceId);
+    anchors.delete(sourceId);
     smoke.erase(ownerOf(sourceId));
   }
 

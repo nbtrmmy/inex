@@ -1,0 +1,98 @@
+import { EYE, FLOOR_Y, HORIZON, NEAR_Q, PLANE, PROJECT, f } from './world.ts';
+
+// 岩の大地の形。粒(shake-field.ts)・飛ぶ粒(shake-spray.ts)・水面(floor.ts)が、同じ形を読む。
+// 奥は地平線まで続く岩、線と声の足もとには水、手前の両すみには低い岩。振ると、ここへ山と波が足される
+
+// ---------- 調整 ----------
+export const HEIGHT = 5.8; // 山の高さ(画面の高さが 10)
+const LAND = 0.4; // 山の形のうち、地形(でたらめ)が決める割合。残りは、手の動きが決める
+const RAGGED = 0.3; // 波の先端の細かいギザギザ(地面の起伏に引っかかる幅)
+const BOWL = 1.35; // 地平線が、画面の両端でどれだけ持ち上がるか(谷の形の空になる)
+const SHORE = 1.42; // 奥の岸までの遠さ
+const SHORE_ROUGH = 0.5; // 岸の出入り
+const BED = 0.55; // 水の深さ
+const ROCK = 0.8; // 奥の岩の起伏
+const FRONT = 3.6; // 手前の両すみの岩の高さ
+const FAR_ROCK = 0.085; // 地平線の起伏
+
+export const GROUND = /* glsl */ `
+  ${PROJECT}
+  uniform sampler2D uMap, uPeaks, uLand, uTint; // uPeaks = どの地形が、どれだけ盛り上がっているか
+  uniform sampler2D uTurn, uUpright; // 大地が 3D で回った分 [右へ, 奥へ, 上へ, 明るさ] / 上だった向きが、どれだけ動いたか
+  uniform float uPx; // ワールドの 1 が、何ピクセルか
+  uniform float uFlip; // 1 = 水面に映る姿を描いている
+  vec4 mapAt(vec2 g) { return texture2D(uMap, cell(g)); }
+  // 波と波頭は、地面の起伏に引っかかって、細かくギザギザになる。山は、正確な場所を読む
+  vec4 feel(vec2 g, float l) {
+    float off = (l - 0.35) * ${f(RAGGED)} * min(g.y, 3.0);
+    vec4 m = mapAt(g), w = mapAt(g + vec2(off, -0.6 * off * ${f(1 / PLANE)}));
+    return vec4(m.x, w.y, m.z, w.w);
+  }
+  float crestOf(vec4 m) { return 2.6 * (1.0 - exp(-m.w / 2.6)) * (1.0 - 0.75 * m.z); } // 描いている所では、低くする
+  // 誰も振っていないときの岩。l = 地形
+  float restAt(vec2 g, float l) {
+    float q = g.y, side = abs(g.x) / (q * uW * 0.5);
+    float inland = q - ${f(SHORE)} + (l - 0.42) * ${f(SHORE_ROUGH)} + 0.12 * side;
+    // 岸では、はっきりした傾きで水から出る(ゆるいと、岸の線がにじむ)
+    float behind = max(${f(-BED)}, inland * 1.6) * step(inland, 0.0) + step(0.0, inland) * (0.4 * (1.0 - exp(-inland * 4.0)) + ${f(ROCK)} * smoothstep(0.1, 1.2, inland) * (0.1 + l));
+    float front = smoothstep(0.98, 0.7, q) * smoothstep(0.44, 0.7, q) * smoothstep(0.22, 1.05, side + (l - 0.4) * 0.12) * ${f(FRONT)} * (0.85 + 0.3 * l);
+    return behind + front + ${f(FAR_ROCK)} * l * q * smoothstep(2.0, 7.0, q);
+  }
+  float ridge; // いま調べた所が、尾根にどれだけ近いか
+  float heightAt(vec2 g) {
+    vec2 c = cell(g);
+    vec4 lands = texture2D(uLand, c);
+    vec3 k = texture2D(uPeaks, c).rgb, q = lands.rgb;
+    k /= max(0.0001, k.x + k.y + k.z);
+    float l = lands.a;
+    vec4 m = feel(g, l);
+    float up = 1.9 * (1.0 - exp(-m.x / 1.9)); // 人の山が重なっても、高くなりすぎない
+    ridge = smoothstep(0.5, 0.95, dot(k, q));
+    q = mix(vec3(0.45), q, ${f(LAND)});
+    float foot = smoothstep(${f(NEAR_Q)}, ${f(NEAR_Q + 0.1)}, g.y); // いちばん手前の端は持ち上げない(下から裏が見えないように)
+    return foot * scaleAt(g.y) * (${f(HEIGHT)} * up * dot(k, 0.16 + q * sqrt(q) + 0.5 * up * up * (0.35 + q)) + m.y * (0.55 + 0.6 * l) + crestOf(m) * (0.7 + 0.8 * l) - 0.12 * m.z) + restAt(g, l);
+  }
+  vec3 upright = vec3(0.0, 0.0, 1.0); // いま調べた所の、大地の上の向き(右, 奥, 上)
+  float turnLit = 0.0; // 明るさ
+  // 大地の場所と高さ → 空間の中の場所。手首の向きで、大地ごと回る
+  vec3 raise(vec2 g, float h) {
+    vec2 c = cell(g);
+    vec4 t = texture2D(uTurn, c);
+    upright = normalize(vec3(0.0, 0.0, 1.0) + texture2D(uUpright, c).xyz);
+    turnLit = t.w;
+    vec3 to = t.xyz * smoothstep(${f(NEAR_Q)}, ${f(NEAR_Q + 0.12)}, g.y) + upright * h;
+    return vec3(g.x + to.x, max(0.36, g.y + to.y * ${f(1 / PLANE)}), to.z);
+  }
+  // 空間の中の場所 → 画面の場所。水に映る姿は、水面で上下を返してから、floor.ts がもう一度返して引く
+  vec2 seenAt(vec3 w) {
+    float s = 1.0 / w.y, x = (w.x - uEye.x) * s + uEye.x, side = x / (uW * 0.5);
+    float y = ${f(HORIZON)} - (${f(EYE)} - mix(w.z, -w.z, uFlip)) * s + uEye.y * (1.0 - s) + ${f(BOWL)} * side * side * smoothstep(1.6, 8.0, w.y);
+    return vec2(x, mix(y, ${f(2 * FLOOR_Y)} - y, uFlip));
+  }
+`;
+// 頂点シェーダー用。away = 1 より大きいと、少し奥とみなす
+export const PLACE = /* glsl */ `
+  vec4 place(vec3 w, float away) {
+    vec4 p = projectionMatrix * modelViewMatrix * vec4(seenAt(w), 0.0, 1.0);
+    p.z = depthOf(w.y * away);
+    return p;
+  }
+`;
+
+// 粒の並び。列は地平線の 1 点へ集まり、遠くで込み合う所では、1 列おきに薄れて消える。
+// 返す数: [横(画面の幅が 1), 遠さ] と、残る列か(1 = 残る, 0 = 薄れて消える)
+export function gridOf(rows: number, gap: number, distanceOf: (v: number) => number) {
+  const at: number[] = [];
+  for (let r = 0; r < rows; r++) {
+    const q = distanceOf((r + 0.5) / rows),
+      octave = 2 ** Math.floor(Math.log2(q)),
+      step = gap * octave,
+      near = q / octave - 1, // この段の中で、どれだけ奥か(0〜1)
+      half = Math.ceil((0.56 * q) / step);
+    for (let c = -half; c <= half; c++) {
+      const light = c & 1 ? 1 - Math.min(1, Math.max(0, near * 2 - 0.9)) : 1;
+      if (light > 0.02) at.push((c + (r % 2) * 0.5) * step, q, light);
+    }
+  }
+  return at;
+}

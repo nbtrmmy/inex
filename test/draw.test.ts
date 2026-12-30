@@ -58,3 +58,52 @@ test('a line that is already being drawn appears on a screen opened later, and p
   const last = geometry.drawRange.count / 6 * 2 - 2;
   assert.ok(Math.abs(at.getX(last) - 0.2 * 5) < 0.3, `${at.getX(last)}`); // 最後の点まで来ている(画面の横幅は 5)
 });
+
+// 線の左右・上下の端
+const box = (stroke: any) => {
+  const at = stroke.geometry.attributes.position, last = stroke.geometry.drawRange.count / 6 * 2;
+  const xs: number[] = [], ys: number[] = [];
+  for (let i = 0; i < last; i += 2) { xs.push((at.getX(i) + at.getX(i + 1)) / 2); ys.push((at.getY(i) + at.getY(i + 1)) / 2); }
+  return { left: Math.min(...xs), right: Math.max(...xs), wide: Math.max(...xs) - Math.min(...xs), high: Math.max(...ys) - Math.min(...ys) };
+};
+
+test('a circle drawn on a tall phone stays a circle on the wide screen', () => {
+  const { experience: e, scene, tick } = createScene(1780);
+  const ratio = 0.5;
+  for (let i = 0; i <= 60; i++) {
+    const a = (i / 60) * Math.PI * 2;
+    e.hearDraw('a', 0, { type: i ? 'move' : 'start', x: 0.5 + (0.2 / ratio) * Math.sin(a), y: 0.45 - 0.2 * Math.cos(a), ratio });
+    tick();
+  }
+  const { wide, high } = box(named(scene, 'stroke')[0]);
+  assert.ok(Math.abs(wide / high - 1) < 0.05, `${wide} x ${high}`);
+});
+
+test('the first touch reaches both edges of the screen, and strokes drawn one after another keep their distance', () => {
+  const { experience: e, scene, tick } = createScene(1780);   // 画面の横幅は 17.8
+  const dash = (id: string, x: number) => {
+    e.hearDraw(id, 0, { type: 'start', x, y: 0.3, ratio: 0.5 });
+    for (let i = 1; i < 8; i++) { e.hearDraw(id, 0, { type: 'move', x, y: 0.3 + i * 0.01, ratio: 0.5 }); tick(); }
+    e.hearDraw(id, 0, { type: 'end', x, y: 0.37, ratio: 0.5 });
+    return box(named(scene, 'stroke').at(-1)).left;
+  };
+  assert.ok(dash('left', 0) < -8.8 && dash('right', 1) > 8.8);
+  const one = dash('eyes', 0.3), two = dash('eyes', 0.7);   // 左の目と、右の目
+  assert.ok(two - one > 0.9 && two - one < 1.5, `${two - one}`);
+  for (let i = 0; i < 70; i++) tick();   // 前の線が消えたあとは、また触れた場所から
+  assert.ok(Math.abs(dash('eyes', 1) - 8.9) < 0.1);
+});
+
+test('the end of a round shape is not mistaken for a throw, but a straight flick up is', () => {
+  const top = (path: (k: number) => [number, number]) => {
+    const { experience: e, scene, tick } = createScene(1780);
+    for (let i = 0; i <= 18; i++) { const [x, y] = path(i / 18); e.hearDraw('a', 0, { type: i ? (i < 18 ? 'move' : 'end') : 'start', x, y, ratio: 0.5 }); tick(); }
+    for (let i = 0; i < 25; i++) tick();
+    const at = named(scene, 'stroke')[0].geometry;
+    let high = -Infinity;
+    for (let i = 0; i < at.drawRange.count / 3; i++) high = Math.max(high, at.attributes.position.getY(i));
+    return high;
+  };
+  const circle = top((k) => [0.5 + 0.4 * Math.sin(k * 6.28), 0.45 - 0.2 * Math.cos(k * 6.28)]), flick = top((k) => [0.5, 0.9 - 0.65 * k * k]);
+  assert.ok(circle < 3.2 && flick > 3.5, `${circle} / ${flick}`);
+});

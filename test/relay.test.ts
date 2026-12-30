@@ -65,15 +65,15 @@ test('bad values are refused, and only known fields are passed on', async () => 
   const a = client('phone-aaaa');
   const still = { strength: 0, x: 0, y: 0, z: 0 };
   for (const bad of [
-    null, 'x', {}, { draw: 'x' }, { draw: [{ type: 'move', x: 2, y: 0 }, { type: 'jump', x: 0, y: 0 }, null] },
+    null, 'x', {}, { draw: 'x' }, { draw: [{ type: 'move', x: 2, y: 0 }, { type: 'jump', x: 0, y: 0 }, { type: 'move', x: 0, y: 0, ratio: 99 }, null] },
     { voice: { volume: 10 } }, { voice: { volume: 0.5, wave: [1, 2] } }, { voice: { volume: 0.5, bands: [1, 0] } }, { voice: { volume: 0.5, bands: Array(7).fill(-0.1) } }, { voice: { volume: 0.5, sound: [0, 0, 0] } }, { voice: { volume: NaN } }, { voice: { volume: 0.5, side: 2 } }, { voice: { volume: 0.5, pitch: '1' } },
     { shake: { strength: 0.5 } }, { shake: { ...still, x: 2 } }, { shake: { ...still, x: '1' } }, { shake: { ...still, rollSpeed: 1.5 } }, { shake: { ...still, roll: -2 } }, { shake: { ...still, facing: [0, 0, 1] } }, { shake: { ...still, facing: [0, 0, 0, 2] } },
   ]) a.input(bad);
   await wait(40);
   assert.equal(frames.length, 0);
-  a.input({ junk: 1, draw: [{ type: 'start', x: 0.5, y: 0.5, junk: '<script>', hue: 99 }], voice: { volume: 0.5, pitch: 0.4, side: -1, wave: Array(32).fill(0.5), bands: Array(7).fill(0.2), sound: [0.1, 0.2, 0.3, 0.5], extra: 'x' }, shake: { ...still, roll: 0.3, twistSpeed: -0.2, facing: [0, 0.6, 0, 0.8], extra: 1 } });
+  a.input({ junk: 1, draw: [{ type: 'start', x: 0.5, y: 0.5, ratio: 0.5, junk: '<script>', hue: 99 }], voice: { volume: 0.5, pitch: 0.4, side: -1, wave: Array(32).fill(0.5), bands: Array(7).fill(0.2), sound: [0.1, 0.2, 0.3, 0.5], extra: 'x' }, shake: { ...still, roll: 0.3, twistSpeed: -0.2, facing: [0, 0.6, 0, 0.8], extra: 1 } });
   const { id, hue, ...rest } = people()[0];
-  assert.deepEqual(rest, { draw: [{ type: 'start', x: 0.5, y: 0.5 }], voice: { volume: 0.5, pitch: 0.4, side: -1, wave: Array(32).fill(0.5), bands: Array(7).fill(0.2), sound: [0.1, 0.2, 0.3, 0.5] }, shake: { ...still, roll: 0.3, twistSpeed: -0.2, facing: [0, 0.6, 0, 0.8] } });
+  assert.deepEqual(rest, { draw: [{ type: 'start', x: 0.5, y: 0.5, ratio: 0.5 }], voice: { volume: 0.5, pitch: 0.4, side: -1, wave: Array(32).fill(0.5), bands: Array(7).fill(0.2), sound: [0.1, 0.2, 0.3, 0.5] }, shake: { ...still, roll: 0.3, twistSpeed: -0.2, facing: [0, 0.6, 0, 0.8] } });
 });
 
 test('someone who reconnects keeps their id and color, and is not reported as gone', async () => {

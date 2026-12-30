@@ -35,18 +35,18 @@ test('every swing raises another landscape in another place, and a landscape is 
   for (const people of [1, 12]) {
     const { experience: e, scene, tick } = createScene();
     const { uPeaks, uSeeds } = named(scene, 'shake')[0].children[1].material.uniforms;
-    const { data, width } = uPeaks.value.image;
+    const { data } = uPeaks.value.image;
     const look = () => {
       const high = [0, 0, 0], at = [0, 0, 0];
-      for (let i = 0; i < data.length; i++) if (i % 4 < 3 && data[i] > high[i % 4]) { high[i % 4] = data[i]; at[i % 4] = (i >> 2) % width; }
+      for (let i = 0; i < data.length; i++) if (i % 4 < 3 && data[i] > high[i % 4]) { high[i % 4] = data[i]; at[i % 4] = i >> 2; }
       return { high, at };
     };
     const seeds = () => uSeeds.value.map((v: THREE.Vector2) => `${v.x},${v.y}`), resting = seeds()[3];
     const shapes = new Set(seeds().slice(0, 3) as string[]), places = new Set<number>();
     let before = { ...look(), seeds: seeds() };
     for (let n = 0; n < 90; n++) {   // 1 コマ 0.05 秒(experience が 1 コマを区切る長さ)、0.2 秒ごとに折り返す
-      const x = n % 8 < 4 ? 0.8 : -0.8;
-      for (let p = 0; p < people; p++) e.hearShake(`p${p}`, undefined, { strength: 0.8, x, y: 0, z: 0, roll: 0, pitch: 0, twist: 0 });
+      const way = (Math.floor(n / 8) * 1.1) + (n % 8 < 4 ? 0 : Math.PI), x = 0.8 * Math.cos(way), y = 0.8 * Math.sin(way);   // 往復するたびに、振る向きも少し変える
+      for (let p = 0; p < people; p++) e.hearShake(`p${p}`, undefined, { strength: 0.8, x, y, z: 0, roll: 0, pitch: 0, twist: 0 });
       tick();
       const now = { ...look(), seeds: seeds() };
       for (let k = 0; k < 3; k++) if (now.seeds[k] !== before.seeds[k]) assert.ok(before.high[k] < toHalf(0.05), `landscape ${k} replaced at height ${before.high[k]}`);

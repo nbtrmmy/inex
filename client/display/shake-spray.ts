@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { FLOOR_Y, f, mix } from './world.ts';
+import { GROUND, PLACE } from './ground.ts';
+import { PLANE, f, mix } from './world.ts';
 import { toneTex } from './tones.ts';
 
 // 振りで飛び散る粒。画面の平面ではなく、大地と同じ空間(横 x・奥行き z・高さ y)を飛ぶ。
@@ -49,11 +50,10 @@ export function makeJets() {
   return jets;
 }
 
-// ground = 大地の場所を画面へ写すシェーダーの部品(shake-field.js の GROUND), deep = 大地の奥行き
 // runs = 波の走り方 [弾けて飛び出す長さ, 減速の速さ(秒), 残る速さ] を、種類ごとに(0 = 波, 1 = 波頭)
 export type Jet = ReturnType<typeof makeJets>[number];
 export type Run = readonly [long: number, brake: number, cruise: number];
-type Front = (way: number) => { x: number; v: number; h: number } | null; // その向きの、粒が出る場所
+type Front = (way: number) => { x: number; z: number; h: number } | null; // その向きの、粒が出る場所
 interface Launch {
   speed: number;
   rise: number;
@@ -78,8 +78,8 @@ interface Emit {
   tone: number;
 }
 
-export function createSpray({ uniforms, ground, deep, runs }: { uniforms: Record<string, THREE.IUniform>; ground: string; deep: number; runs: Run[] }) {
-  const at = new Float32Array(MAX * 3), // x, 奥行き 0〜1, 高さ
+export function createSpray({ uniforms, runs }: { uniforms: Record<string, THREE.IUniform>; runs: Run[] }) {
+  const at = new Float32Array(MAX * 3), // x, 奥行き(線と声の面から), 高さ
     look = new Float32Array(MAX * 3), // 明るさ, 大きさ, 色の番号
     vel = new Float32Array(MAX * 3),
     wind = new Float32Array(MAX * 4), // 風の向き x, 奥行き / 風を受ける割合 / 波が生まれてからの秒数
@@ -97,7 +97,8 @@ export function createSpray({ uniforms, ground, deep, runs }: { uniforms: Record
     new THREE.ShaderMaterial({
       uniforms: { ...uniforms, uTones: { value: toneTex } },
       vertexShader: /* glsl */ `
-        ${ground}
+        ${GROUND}
+        ${PLACE}
         attribute vec3 aLook;
         uniform sampler2D uTones;
         varying vec3 vTone;
@@ -108,16 +109,15 @@ export function createSpray({ uniforms, ground, deep, runs }: { uniforms: Record
           gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
           if (aLook.x <= 0.0) return;
           vTone = mix(vec3(0.6), texelFetch(uTones, ivec2(int(aLook.z + 0.5), 0), 0).rgb, ${f(TONE)});
-          vec2 g = position.xy, seen;
-          float c = persp(g.y);
-          float h = max(position.z, heightAt(vec2(g.x, max(g.y, 0.0))) + 0.04); // 大地より下へは行かない
-          float size = uPx * ${f(SIZE)} * aLook.y * c;
-          vA = ${f(LIGHT)} * aLook.x * min(1.0, size * size) * mix(1.0, 0.5, clamp(g.y, 0.0, 1.0)) * smoothstep(-0.16, -0.06, g.y);
-          vA *= 1.0 - smoothstep(${f(CLEAR[0])}, ${f(CLEAR[1])}, mapAt(flatAt(vec2(g.x, max(g.y, 0.0)))).x);
-          seen = raise(g, h);
-          vA *= smoothstep(${f(FLOOR_Y)}, ${f(FLOOR_Y + 0.3)}, seen.y); // 水面の下には出ない
+          vec2 g = vec2(position.x, clamp(1.0 + position.y * ${f(1 / PLANE)}, 0.52, 9.0));
+          float h = max(position.z, heightAt(g) + 0.04); // 大地より下へは行かない
+          vec3 w = raise(g, h);
+          float size = uPx * ${f(SIZE)} * aLook.y / w.y;
+          vA = ${f(LIGHT)} * aLook.x * min(1.0, size * size) * mix(1.0, 0.5, smoothstep(1.0, 4.0, w.y));
+          vA *= 1.0 - smoothstep(${f(CLEAR[0])}, ${f(CLEAR[1])}, mapAt(g).x);
+          vA *= smoothstep(-0.05, 0.1, w.z); // 水の中には出ない
           gl_PointSize = max(1.0, size);
-          gl_Position = place(seen, g.y, -0.0003);
+          gl_Position = place(w, 0.97);
         }
       `,
       fragmentShader: /* glsl */ `
@@ -146,15 +146,14 @@ export function createSpray({ uniforms, ground, deep, runs }: { uniforms: Record
     alive = 0,
     clock = 0;
   // 1 粒を出す。from = 大地の上の場所, way = 外への向き, since = 波が生まれてからの秒数, follow = 波について行く割合
-  function add({ x, v, h }: { x: number; v: number; h: number }, way: number, { speed, rise, since, follow, kind, scale, tone, twist = 0, late = 0 }: Launch) {
+  function add({ x, z, h }: { x: number; z: number; h: number }, way: number, { speed, rise, since, follow, kind, scale, tone, twist = 0, late = 0 }: Launch) {
     const i = next,
       o = i * 3;
     next = (next + 1) % MAX;
     const m = Math.pow(Math.random(), 1.8), // 軽い粒が多く、重い粒は少し
-      near = 1 + v, // 奥ほど、画面で同じ速さに見えるには、大地の上で速く動く
       bent = way + twist * 0.6, // ひねると、回った向きへも流れる
-      ux = Math.cos(bent) * near * scale,
-      uz = Math.sin(bent) * near * near * scale;
+      ux = Math.cos(bent) * scale,
+      uz = Math.sin(bent) * scale;
     wind[i * 4] = ux;
     wind[i * 4 + 1] = uz;
     wind[i * 4 + 2] = follow;
@@ -164,7 +163,7 @@ export function createSpray({ uniforms, ground, deep, runs }: { uniforms: Record
     vel[o + 1] = uz * speed + gauss() * 0.6;
     vel[o + 2] = Math.sin(rise) * speed * scale + 0.3;
     at[o] = x + gauss() * 0.12 + vel[o] * late;
-    at[o + 1] = v + (gauss() * 0.12 + vel[o + 1] * late) / deep;
+    at[o + 1] = z + gauss() * 0.12 + vel[o + 1] * late;
     at[o + 2] = h + vel[o + 2] * late;
     age[i] = 0;
     life[i] = mix(...LIFE, Math.pow(Math.random(), 1.4));
@@ -218,7 +217,7 @@ export function createSpray({ uniforms, ground, deep, runs }: { uniforms: Record
       const w = i * 4,
         m = heavy[i],
         x = at[o],
-        z = at[o + 1] * deep,
+        z = at[o + 1],
         y = at[o + 2],
         t = (wind[w + 3] += dt),
         pace = paceAt(t, runs[run[i]]) * wind[w + 2],
@@ -229,7 +228,7 @@ export function createSpray({ uniforms, ground, deep, runs }: { uniforms: Record
         vz = vel[o + 1] + (wind[w + 1] * pace - vel[o + 1]) * hold + blow * (sin(x * 0.8 - clock * 0.9) + 0.7 * sin(y * 1.4 + z * 1.1));
       let vy = vel[o + 2] * Math.exp(-mix(FALL_DRAG[0], FALL_DRAG[1], m) * dt) + blow * 0.4 * sin(x * 1.3 + z * 0.7 + clock * 1.3) - mix(GRAVITY[0], GRAVITY[1], m) * dt;
       at[o] = x + vx * dt;
-      at[o + 1] = (z + vz * dt) / deep;
+      at[o + 1] = z + vz * dt;
       at[o + 2] = y + vy * dt;
       if (at[o + 2] < 0) {
         // 大地に落ちた: 止まらずに外へ滑りながら、早めに消える

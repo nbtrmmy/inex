@@ -52,8 +52,11 @@ const UNIT = 0.11; // 大地の長さ 1 が、画面の短い辺のどれだけ�
 const FIRST = 0.7; // 生まれたときの半径
 const RUN = [5, 0.28, 7]; // ☆ 広がり方 [弾けて飛び出す長さ, その減速の秒数, そのあとの速さ]
 const LIFE = 1100; // 輪が消えるまでの時間(ms)
-const MOVE = [0.31, 2.7]; // ☆ 傾けたとき、中心が動く幅 [横: 画面の幅に対する割合, 縦]
-const HOME = -0.5; // 中心の高さ(☆ freeSpot)
+const MOVE = 0.31; // ☆ 傾けたとき、中心が横へ動く幅(画面の幅に対する割合)
+const REACH_Q = [0.95, 0.85], PLACES = [0.62, 4.6]; // ☆ 前後に傾けたときの、遠さの変わり方 [手前へ, 奥へ] と、その範囲。手前へ倒すと、大きく迫る
+const HOME = 1.5; // 傾けていないときの遠さ(☆ freeSpot)
+const HORIZON = 3.4, EYE_HIGH = 6.6, EVEN = 0.45; // world.ts の HORIZON, EYE, EVEN
+const LOWEST = 0.84; // 輪の中心を、画面のこの高さより下へは行かせない(手前へ倒しても、輪が見えるように)
 const SQUASH = 0.72; // ☆ 斜めから見ているので、輪は縦につぶれる
 const HEIGHT = 4.6, PUNCH = 1.5, WIDE = [1.7, 3.5]; // ☆ 盛り上がる高さ, 振りの強さの効き方, 裾の広さ
 const LIFT = 1.8; // 手が動いた側が持ち上がり、反対側が沈む高さ(☆ WAVE。線だけでも向きが読めるように、大きめ)
@@ -158,8 +161,10 @@ export function createPad() {
 
   // 輪 1 本。t = 生まれてからの秒数
   function drawRing({ hand: { pose, roll, pitch, strength, x: vx, y: vy, rollSpeed, pitchSpeed, twistSpeed }, arm }: Ring, t: number) {
-    const unit = UNIT * Math.min(w, h), out = RUN[0] * (1 - Math.exp(-t / RUN[1])) + RUN[2] * t, r = FIRST + out,
-      cx = (0.5 + roll * MOVE[0]) * w, cy = (0.5 - (HOME + pitch * MOVE[1]) / WORLD) * h,
+    const far = Math.min(PLACES[1], Math.max(PLACES[0], HOME * Math.exp(pitch * REACH_Q[pitch < 0 ? 0 : 1]))),
+      unit = UNIT * Math.min(w, h) * (HOME / far) ** (1 - EVEN), // 手前ほど大きい。傾けていないときは、もとの大きさ
+      out = RUN[0] * (1 - Math.exp(-t / RUN[1])) + RUN[2] * t, r = FIRST + out,
+      cx = (0.5 + roll * MOVE) * w, cy = Math.min(LOWEST, 0.5 - (HORIZON - EYE_HIGH / far) / WORLD) * h,
       wide = r / mix(WIDE, strength), hill = HEIGHT * strength ** PUNCH * Math.exp(-1.1 * wide * wide),
       size = Math.hypot(vx, vy), low = Math.min(1, r / FOOT) / Math.sqrt(1 + out / REACH), lift = size > 0 ? (LIFT * low) / size ** 0.35 : 0,
       flick = Math.hypot(rollSpeed, pitchSpeed), crest = CREST * low;

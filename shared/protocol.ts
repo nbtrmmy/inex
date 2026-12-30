@@ -10,7 +10,8 @@ export const INPUT_MS = 33; // スマホが送る間隔。小さくすると描�
 export const FRAME_MS = 16; // サーバーがスクリーンへ送る間隔
 const MAX_POINTS = 32; // 1 通に入れられる、描く点の数
 
-export type Draw = { type: 'start' | 'move' | 'end'; x: number; y: number } | { type: 'clear' };
+// ratio = 描く面の 横 ÷ 縦。縦長のスマホで描いた円が、横長のスクリーンでも円のままになるように。途中から見る画面でも分かるように、どの点にも付ける
+export type Draw = { type: 'start' | 'move' | 'end'; x: number; y: number; ratio?: number } | { type: 'clear' };
 
 // volume 0 = 声が止まった
 export interface Voice {
@@ -81,7 +82,10 @@ export const isId = (id: unknown): id is string => typeof id === 'string' && /^[
 function readDraw(d: any): Draw | undefined {
   if (d?.type === 'clear') return { type: 'clear' };
   if (!['start', 'move', 'end'].includes(d?.type) || !between(d.x, 0, 1) || !between(d.y, 0, 1)) return undefined;
-  return { type: d.type, x: d.x, y: d.y };
+  const out: Draw = { type: d.type, x: d.x, y: d.y };
+  if (missing(d.ratio)) return out;
+  if (!between(d.ratio, 0.1, 10)) return undefined;
+  return { ...out, ratio: d.ratio };
 }
 
 function readVoice(v: any): Voice | undefined {

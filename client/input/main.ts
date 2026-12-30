@@ -58,7 +58,7 @@ function sendShake(shake: Shake) {
 function sendDraw(draw: Exclude<Draw, { type: 'clear' }>) {
   if (draw.type === 'end') pad.release();
   else pad.touch(draw.x, draw.y);
-  outbox.add({ draw: [{ ...draw, x: round(draw.x), y: round(draw.y) }] }, draw.type !== 'move');
+  outbox.add({ draw: [{ ...draw, x: round(draw.x), y: round(draw.y), ratio: round(Math.min(10, Math.max(0.1, canvas.clientWidth / Math.max(1, canvas.clientHeight)))) }] }, draw.type !== 'move');
 }
 
 let stream: MediaStream | undefined, audioContext: AudioContext | undefined, micFrame = 0;

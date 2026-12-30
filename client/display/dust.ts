@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CURL, LIT, createGrainPool, type Lights } from './grain-pool.ts';
-import { DRAW_Z, FLOOR_Y, LIGHT_AT, f } from './world.ts';
+import { DRAW_Z, FLOOR_Y, LIGHT_AT, FLOOR_SPREAD, f } from './world.ts';
 
 // 塵: 頭からこぼれて、太陽風に流されて曲がる尾、線から吹き出す粒、床に当たったしぶき。どれもすぐ消える
 
@@ -49,6 +49,7 @@ const DRAW = /* glsl */ `
   uniform float uPx;
   ${LIT}
   ${LIGHT_AT}
+  ${FLOOR_SPREAD}
   void draw(vec4 m, vec4 extra, vec4 birth, vec4 birth2, int id) {
     float left = max(0.0, 1.0 - extra.x / birth.x), g = birth.y, spark = birth.z;
     float hot = mix(${f(SLOW_LIGHT)}, ${f(FAST_LIGHT)}, min(1.0, length(m.zw) / ${f(FAST_SPEED)}));
@@ -56,7 +57,7 @@ const DRAW = /* glsl */ `
     float size = uPx * (1.0 + spark); // きらめく粒(約 1 割)は 2 倍の大きさで、1 粒を暗くする
     vCol = lit(birth2.rgb * fade * 0.85 * hot * lightAt(m.y), m.xy) * min(1.0, size * size) * mix(1.0, 0.4, spark);
     gl_PointSize = max(size, 1.0);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(m.xy, 0.0, 1.0);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(m.x, m.y + spreadAt(m.y, float(id)), 0.0, 1.0);
   }
 `;
 

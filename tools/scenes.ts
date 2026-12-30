@@ -1,7 +1,8 @@
 // 確認用の場面。スクリーン(/display?demo=1)のページの中で動く。サーバーは通らない
 //   1 人が描く: slow fast corner loop rest(止まる) release(止まってから離す) drop(下へ放つ) up(上へ放つ) back(自分の煙を通る)
+//             round(スマホで描いた円) face(続けて描いた顔) swipe(スマホの横いっぱいを速く往復)
 //   1 人が話す: vowelA vowelI vowelU vowelO(大きさと高さは同じで、声の形だけが違う)
-//   1 人が振る: tiltleft tiltright tiltaway(傾けたまま、左右に振る) turning(手首を返しながら振る) twist(ひねる) circle(回す)
+//   1 人が振る: tiltleft tiltright tiltaway tiltnear flat(傾けたまま、左右に振る。flat = 傾けない) turning(手首を返しながら振る) twist(ひねる) circle(回す)
 //   大勢      : drawN voiceN shakeN(N = 人数) mixN(4 割が描き、3 割が話し、3 割が振る) allN(全員が全部。最悪の場合)。idle = 誰もいない
 //   山を動かす: tilt(速く) lean(ゆっくり)。はじめに 1 回振ってから、スマホを左右に傾ける
 export function playScene(scene: string) {
@@ -26,7 +27,7 @@ export function playScene(scene: string) {
           turn = (n + j * 7) % 140;
         if (does('draw', j)) {
           const type = n === 0 || turn === 20 ? 'start' : turn === 0 ? 'end' : 'move';
-          if (n === 0 || turn === 0 || turn >= 20) inex.hearDraw(id, hue, { type, x: clip(0.5 + 0.45 * sin(t * (1 + (j % 5) * 0.4) + j * 2.4)), y: clip(0.45 + 0.38 * cos(t * (1.2 + (j % 4) * 0.35) + j * 1.7)) });
+          if (n === 0 || turn === 0 || turn >= 20) inex.hearDraw(id, hue, { type, ratio: 0.5, x: clip(0.5 + 0.45 * sin(t * (1 + (j % 5) * 0.4) + j * 2.4)), y: clip(0.45 + 0.38 * cos(t * (1.2 + (j % 4) * 0.35) + j * 1.7)) });
         }
         if (n % 2) continue;
         if (does('voice', j)) inex.hearVoice(id, hue, { volume: 0.25 + 0.2 * sin(t * 2 + j), pitch: 0.3 + (0.4 * (j % 7)) / 7, clarity: 0.9, brightness: 0.4, wave: Array.from({ length: 32 }, (_, i) => sin(i * 0.4 + t * 3)) });
@@ -62,6 +63,8 @@ export function playScene(scene: string) {
     tiltleft: (_, q) => [0.8 * q, 0.15 * q, -0.75, 0, 0],
     tiltright: (_, q) => [0.8 * q, 0.15 * q, 0.75, 0, 0],
     tiltaway: (_, q) => [0.8 * q, 0, 0, 0.75, 0],
+    tiltnear: (_, q) => [0.8 * q, 0, 0, -0.75, 0],
+    flat: (_, q) => [0.8 * q, 0.1 * q, 0, 0, 0],
     turning: (t, q) => [0.8 * q, 0.2 * q, 0.8 * sin(t * 4), 0.6 * cos(t * 4), 0],
     twist: (t) => [0.05, 0, 0, 0, 0.8 * sin(t * 9)],
     circle: (t) => [0.8 * cos(t * 9), 0.8 * sin(t * 9), 0.3 * cos(t * 9), 0.3 * sin(t * 9), 0],
@@ -75,6 +78,38 @@ export function playScene(scene: string) {
         speed = [2, 3, 4].map((i) => max(-1, min(1, (soon[i] - move(t)[i]) * 7.5)));
       inex.hearShake('p0', 0.08, { strength: min(1, Math.hypot(x, y)), x, y, z: 0, roll, pitch, twist, rollSpeed: speed[0], pitchSpeed: speed[1], twistSpeed: speed[2] });
     }, 32);
+    return;
+  }
+
+  // スマホで描いたもの。[横, 縦] は、縦の長さを 1 とした、スマホの上の場所
+  const RATIO = 0.5,
+    ringOf = (x: number, y: number, r: number) => (k: number) => [x + r * cos(k * 6.4 - 1.6), y + r * sin(k * 6.4 - 1.6)],
+    strokesOf: Record<string, { from: number; time: number; at: (k: number) => number[] }[]> = {
+      round: [{ from: 0, time: 0.9, at: ringOf(0.25, 0.45, 0.17) }],
+      face: [
+        { from: 0, time: 0.6, at: ringOf(0.25, 0.45, 0.2) },
+        { from: 0.75, time: 0.12, at: (k) => [0.18, 0.38 + 0.05 * k] },
+        { from: 1.0, time: 0.12, at: (k) => [0.32, 0.38 + 0.05 * k] },
+        { from: 1.25, time: 0.25, at: (k) => [0.17 + 0.16 * k, 0.52 + 0.05 * sin(k * 3.14)] },
+      ],
+      swipe: Array.from({ length: 6 }, (_, i) => ({ from: i * 0.45, time: 0.18, at: (k: number) => [i % 2 ? 0.46 - 0.42 * k : 0.04 + 0.42 * k, 0.4 + 0.02 * i] })),
+    };
+  if (strokesOf[scene]) {
+    for (const { from, time, at } of strokesOf[scene]) {
+      const put = (type: 'start' | 'move' | 'end', k: number) => {
+        const [x, y] = at(k);
+        inex.hearDraw('p0', 0.55, { type, x: clip(x / RATIO), y: clip(y), ratio: RATIO });
+      };
+      setTimeout(() => {
+        const begun = clock();
+        put('start', 0);
+        const timer = setInterval(() => {
+          const k = min(1, (clock() - begun) / time);
+          put(k < 1 ? 'move' : 'end', k);
+          if (k >= 1) clearInterval(timer);
+        }, 16);
+      }, from * 1000);
+    }
     return;
   }
 

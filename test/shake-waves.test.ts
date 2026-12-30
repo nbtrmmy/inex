@@ -126,7 +126,7 @@ test('thrown grains travel outward with the wave, in the color of the person who
   // 1 粒ずつ追う。山からは新しい粒が出続けるので、全体の真ん中を見ても、進んだかは分からない
   const where = () => {
     const out = new Map<number, number>();
-    for (let i = 0; i < aLook.count; i++) if (aLook.array[i * 3] > 0) out.set(i, position.array[i * 3] / (1 + position.array[i * 3 + 1]));
+    for (let i = 0; i < aLook.count; i++) if (aLook.array[i * 3] > 0) out.set(i, position.array[i * 3] / (1 + position.array[i * 3 + 1] / 12));
     return out;
   };
   const median = (list: number[]) => list.sort((a, b) => a - b)[Math.floor(list.length / 2)];
@@ -157,7 +157,7 @@ test('thrown grains do not follow the mountain when the phone tilts after a swin
     e.hearDraw('a', undefined, { type: 'start', x: 0.5, y: 0.5 });   // 場所を、画面の真ん中に決める
     for (let n = 0; n < 14; n++) { e.hearShake('a', undefined, { strength: n < 5 ? 0.9 : 0, x: n < 5 ? 0.9 : 0, y: 0, z: 0, roll: n < 5 ? 0 : roll, pitch: 0, twist: 0 }); tick(); }
     const out: number[] = [];
-    for (let i = 0; i < aLook.count; i++) if (aLook.array[i * 3] > 0) out.push(position.array[i * 3] / (1 + position.array[i * 3 + 1]));
+    for (let i = 0; i < aLook.count; i++) if (aLook.array[i * 3] > 0) out.push(position.array[i * 3] / (1 + position.array[i * 3 + 1] / 12));
     return out.sort((a, b) => a - b)[Math.floor(out.length / 2)];
   };
   const middle = (roll: number) => (once(roll) + once(roll) + once(roll) + once(roll)) / 4; // 飛び方は毎回違うので、ならす
