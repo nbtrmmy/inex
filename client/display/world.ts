@@ -56,7 +56,8 @@ export const footAt = (q: number) => HORIZON - EYE / q; // 遠さ q の水面が
 export const distanceAt = (y: number, low: number, high: number) => clamp(EYE / Math.max(0.01, HORIZON - y), low, high); // その逆
 // 遠くの山ほど、実物を少し大きくする。割り当てられた場所のちがいで、見える大きさが大きく変わらないように(1 = どこでも同じ大きさに見える)
 export const EVEN = 0.45;
-export const scaleAt = (q: number) => q ** EVEN;
+const FAR_BIG = [0.6, 1.5, 3.4] as const; // 奥では、さらに大きくする [足す割合, 始まる遠さ, 足しきる遠さ]。奥で振ったとき、山が空へ突き出るように
+export const scaleAt = (q: number) => q ** EVEN * (1 + FAR_BIG[0] * smooth(clamp01((q - FAR_BIG[1]) / (FAR_BIG[2] - FAR_BIG[1]))));
 
 // 線や声を、面(遠さ 1)から離れた所に置いたときの、画面の場所。p = 横 X と、面の上での高さ y。q = 1 なら、そのまま。
 // flip = 1 は、水に映る姿(水面で上下を返して描き、floor.ts がもう一度返して引く)
@@ -83,7 +84,7 @@ export const PROJECT = /* glsl */ `
   uniform vec2 uEye; // 目の位置のずれ。手前ほど大きく動いて見える(線と声の面は動かない)
   float rowOf(float q) { return (${f(T0)} - pow(q, ${f(-ROW)})) * ${f(1 / (T0 - T1))}; }
   float distanceOf(float v) { return pow(${f(T0)} - v * ${f(T0 - T1)}, ${f(-1 / ROW)}); }
-  float scaleAt(float q) { return pow(q, ${f(EVEN)}); }
+  float scaleAt(float q) { return pow(q, ${f(EVEN)}) * (1.0 + ${f(FAR_BIG[0])} * smoothstep(${f(FAR_BIG[1])}, ${f(FAR_BIG[2])}, q)); }
   vec2 cell(vec2 g) { return vec2(g.x / (g.y * uW * 1.1) + 0.5, rowOf(g.y)); }
   ${DEPTH_OF}
 `;

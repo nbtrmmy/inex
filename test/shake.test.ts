@@ -60,3 +60,22 @@ test('every swing raises another landscape in another place, and a landscape is 
     assert.equal(seeds()[3], resting);   // 平らな大地の模様は、変わらない
   }
 });
+
+test('an upright phone raises the front mountains and a flat one the back, however many people shake', () => {
+  for (const people of [1, 50]) {
+    // 山の高さの真ん中が、地図のどの行にあるか(大きいほど奥)
+    const row = (away: number) => {
+      const { experience: e, scene, tick } = createScene(1780);
+      for (let i = 0; i < 25; i++) {
+        for (let p = 0; p < people; p++) e.hearShake(`p${p}`, undefined, { strength: 0.8, x: 0.8 * (i % 8 < 4 ? 1 : -1), y: 0, z: 0, roll: 0, pitch: 0, twist: 0, away });
+        tick();
+      }
+      const { data, width } = named(scene, 'shake')[0].children[1].material.uniforms.uMap.value.image;
+      let sum = 0, all = 0;
+      for (let i = 0; i < data.length; i += 4) { const high = THREE.DataUtils.fromHalfFloat(data[i]); sum += Math.floor(i / 4 / width) * high; all += high; }
+      return sum / all;
+    };
+    const [front, middle, back] = [-1, 0, 1].map(row);
+    assert.ok(front < middle - 8 && middle < back - 8, `${people}: ${front} ${middle} ${back}`);
+  }
+});

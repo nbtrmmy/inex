@@ -108,11 +108,6 @@ test('the end of a round shape is not mistaken for a throw, but a straight flick
   assert.ok(circle < 3.2 && flick > 3.5, `${circle} / ${flick}`);
 });
 
-// 線の点の、画面での場所(飛んでいる分も入れて)
-const seen = (stroke: any) => {
-  const { left, wide, high } = box(stroke);
-  return { left: stroke.position.x + left * stroke.scale.x, wide: wide * stroke.scale.x, high: high * stroke.scale.y };
-};
 const ring = (e: any, tick: () => void, id = 'a') => {
   for (let i = 0; i <= 40; i++) {
     const a = (i / 40) * Math.PI * 2;
@@ -134,29 +129,31 @@ test('a touch lands on the same place of the screen as ever, and is nearer the l
   assert.ok(bottom.thick > middle.thick * 1.5 && middle.thick > top.thick * 1.5, `${top.thick} ${middle.thick} ${bottom.thick}`);
 });
 
-test('a drawing flies away in its own shape when the finger lifts, and is gone in the end', () => {
+// 溝の地図のうち、画面のその場所の深さ(0〜255)
+const cutAt = (scene: any, x: number, y: number) => {
+  const { uCut, uW } = named(scene, 'shake')[0].children[1].material.uniforms, { data, width, height } = uCut.value.image;
+  return data[Math.round(((y + 3.2) / 8.2) * height - 0.5) * width + Math.round((x / uW.value + 0.5) * width - 0.5)];
+};
+
+test('a drawing stays where it was drawn, cuts a groove below it, and both are gone in the end', () => {
   const { experience: e, scene, tick } = createScene(1780);
   ring(e, tick);
-  const stroke = named(scene, 'stroke')[0], before = seen(stroke);
-  for (let i = 0; i < 27; i++) tick();   // 0.9 秒後
-  const after = seen(stroke);
-  assert.ok(after.wide < before.wide * 0.7, `${before.wide} -> ${after.wide}`);
-  assert.ok(Math.abs(after.wide / after.high / (before.wide / before.high) - 1) < 0.01);
-  for (let i = 0; i < 90; i++) tick();
+  const stroke = named(scene, 'stroke')[0], at = stroke.geometry.attributes.position, before = [...at.array.slice(0, 120)];
+  for (let i = 0; i < 24; i++) tick();   // 0.8 秒後
+  assert.deepEqual([...at.array.slice(0, 120)], before);
+  assert.ok(stroke.position.x === 0 && stroke.position.y === 0 && stroke.scale.x === 1);
+  // 円の下の端には溝があり、円の真ん中にはない
+  const { left, wide, high } = box(stroke), x = left + wide / 2, low = 3.9 - 5.852 * 0.65;
+  assert.ok(cutAt(scene, x, low) > 120, `${cutAt(scene, x, low)}`);
+  assert.equal(cutAt(scene, x, low + high / 2), 0);
+  for (let i = 0; i < 36; i++) tick();   // 線は消え、溝はまだ残っている
   assert.equal(named(scene, 'stroke').length, 0);
+  assert.ok(cutAt(scene, x, low) > 60, `${cutAt(scene, x, low)}`);
+  for (let i = 0; i < 80; i++) tick();
+  assert.equal(cutAt(scene, x, low), 0);
 });
 
-test('touching again soon brings the drawing back, so a face can be finished', () => {
-  const { experience: e, scene, tick } = createScene(1780);
-  ring(e, tick);
-  for (let i = 0; i < 11; i++) tick();   // 0.37 秒、指を離す
-  const face = named(scene, 'stroke')[0];
-  assert.ok(face.scale.x < 0.97);
-  for (let i = 0; i < 12; i++) { e.hearDraw('a', 0, { type: i ? 'move' : 'start', x: 0.3, y: 0.4 + i * 0.004, ratio: 0.5 }); tick(); }
-  assert.ok(face.scale.x > 0.99);
-});
-
-test('a line thrown down does not fly away: it still falls into the water', () => {
+test('a line thrown down still falls into the water, and cuts no groove on its way', () => {
   const { experience: e, scene, tick } = createScene(1780);
   for (let i = 0; i <= 10; i++) { e.hearDraw('a', 0, { type: i ? (i < 10 ? 'move' : 'end') : 'start', x: 0.5, y: 0.2 + 0.6 * (i / 10) ** 2, ratio: 0.5 }); tick(); }
   const stroke = named(scene, 'stroke')[0];
@@ -165,7 +162,6 @@ test('a line thrown down does not fly away: it still falls into the water', () =
     tick();
     const at = stroke.geometry;
     for (let j = 0; j < at.drawRange.count / 3; j++) low = Math.min(low, at.attributes.position.getY(j));
-    assert.equal(stroke.scale.x, 1);
   }
   assert.ok(low < -3.3, `${low}`);
 });

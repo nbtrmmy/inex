@@ -1,4 +1,4 @@
-import { EYE, FLOOR_Y, HORIZON, NEAR_Q, PLANE, PROJECT, f } from './world.ts';
+import { EYE, FLOOR_Y, HORIZON, NEAR_Q, PLANE, PROJECT, WORLD_H, f } from './world.ts';
 
 // 岩の大地の形。粒(shake-field.ts)・飛ぶ粒(shake-spray.ts)・水面(floor.ts)が、同じ形を読む。
 // 奥は地平線まで続く岩、線と声の足もとには水、手前の両すみには低い岩。振ると、ここへ山と波が足される
@@ -14,10 +14,13 @@ const BED = 0.55; // 水の深さ
 const ROCK = 0.8; // 奥の岩の起伏
 const FRONT = 3.6; // 手前の両すみの岩の高さ
 const FAR_ROCK = 0.085; // 地平線の起伏
+const CUT_DEEP = 0.6; // 描いた線の下の、溝の深さ
+const CUT_EDGE = 0.22; // 溝の両側の、盛り上がった縁の高さ
 
 export const GROUND = /* glsl */ `
   ${PROJECT}
-  uniform sampler2D uMap, uPeaks, uLand, uTint, uTrail; // uPeaks = どの地形が、どれだけ盛り上がっているか
+  uniform sampler2D uCut, uTrail; // 描いた線の [溝, 光]。画面の座標で持つので、山の上でも、線の真下に来る
+  uniform sampler2D uMap, uPeaks, uLand, uTint; // uPeaks = どの地形が、どれだけ盛り上がっているか
   uniform sampler2D uTurn, uUpright; // 大地が 3D で回った分 [右へ, 奥へ, 上へ, 明るさ] / 上だった向きが、どれだけ動いたか
   uniform float uPx; // ワールドの 1 が、何ピクセルか
   uniform float uFlip; // 1 = 水面に映る姿を描いている
@@ -54,6 +57,17 @@ export const GROUND = /* glsl */ `
   }
   vec3 upright = vec3(0.0, 0.0, 1.0); // いま調べた所の、大地の上の向き(右, 奥, 上)
   float turnLit = 0.0; // 明るさ
+  // 空間の中の場所 → 画面の場所。水に映る姿は、水面で上下を返してから、floor.ts がもう一度返して引く
+  vec2 seenFrom(vec3 w, float flip) {
+    float s = 1.0 / w.y, x = (w.x - uEye.x) * s + uEye.x, side = x / (uW * 0.5);
+    float y = ${f(HORIZON)} - (${f(EYE)} - mix(w.z, -w.z, flip)) * s + uEye.y * (1.0 - s) + ${f(BOWL)} * side * side * smoothstep(1.6, 8.0, w.y);
+    return vec2(x, mix(y, ${f(2 * FLOOR_Y)} - y, flip));
+  }
+  vec2 seenAt(vec3 w) { return seenFrom(w, uFlip); }
+  vec2 onScreen(vec2 at) { return vec2(at.x / uW + 0.5, (at.y - ${f(FLOOR_Y)}) * ${f(1 / (WORLD_H / 2 - FLOOR_Y))}); }
+  float cutAt(vec2 at) { return texture2D(uCut, onScreen(at)).r; }
+  vec2 spot = vec2(0.0); // いま調べた所が、溝を彫る前に、画面のどこに見えるか
+  float carved = 0.0; // そこに溝を彫れるか(水の上だけ)
   // 大地の場所と高さ → 空間の中の場所。手首の向きで、大地ごと回る
   vec3 raise(vec2 g, float h) {
     vec2 c = cell(g);
@@ -61,13 +75,13 @@ export const GROUND = /* glsl */ `
     upright = normalize(vec3(0.0, 0.0, 1.0) + texture2D(uUpright, c).xyz);
     turnLit = t.w;
     vec3 to = t.xyz * smoothstep(${f(NEAR_Q)}, ${f(NEAR_Q + 0.12)}, g.y) + upright * h;
-    return vec3(g.x + to.x, max(0.36, g.y + to.y * ${f(1 / PLANE)}), to.z);
-  }
-  // 空間の中の場所 → 画面の場所。水に映る姿は、水面で上下を返してから、floor.ts がもう一度返して引く
-  vec2 seenAt(vec3 w) {
-    float s = 1.0 / w.y, x = (w.x - uEye.x) * s + uEye.x, side = x / (uW * 0.5);
-    float y = ${f(HORIZON)} - (${f(EYE)} - mix(w.z, -w.z, uFlip)) * s + uEye.y * (1.0 - s) + ${f(BOWL)} * side * side * smoothstep(1.6, 8.0, w.y);
-    return vec2(x, mix(y, ${f(2 * FLOOR_Y)} - y, uFlip));
+    vec3 w = vec3(g.x + to.x, max(0.36, g.y + to.y * ${f(1 / PLANE)}), to.z);
+    // 線の形の溝。両側の縁は、少し盛り上がる
+    spot = seenFrom(w, 0.0);
+    carved = smoothstep(0.02, 0.3, w.z);
+    float deep = cutAt(spot);
+    w.z += carved * (${f(CUT_EDGE)} * smoothstep(0.02, 0.2, deep) * (1.0 - smoothstep(0.2, 0.5, deep)) - ${f(CUT_DEEP)} * smoothstep(0.25, 0.9, deep));
+    return w;
   }
 `;
 // 頂点シェーダー用。away = 1 より大きいと、少し奥とみなす

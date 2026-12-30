@@ -121,10 +121,12 @@ const STALE = 0.3; // この秒数、声が届かなければ止まったとみ�
 
 // 奥行き: 波の道のりが、そのまま遠さになる(1 = 線を描く面。world.ts)
 const ENTER = 0.56; // 入口の遠さ。小さいほど、手前で大きく見える
-const REACH = [3.2, 9] as const; // 向こう側の遠さ [小さな声, 大きな声]。声は、大きいほど遠くまで届く
+const REACH = [3.4, 12] as const; // 向こう側の遠さ [小さな声, 大きな声]。声は、大きいほど遠くまで届く
 const ALONG = 0.6; // 道のりの割りふり(0 = 遠くまで等しい割合で, 1 = 画面の上で等しい間隔で)。小さいと、声の山が遠くで詰まる
 const EASE_REACH = 5; // 届く遠さが、声の大きさを追いかける速さ(速いと、波の先が前後にがたつく)
-const AIM = [0.02, 0.4] as const; // 向かう先(画面の幅に対する割合。0 = 真ん中)。人ごとに決まっていて、大勢でも 1 か所に集まらない
+const CLIMB = [1.2, 1.7] as const; // 道のりの途中から昇って、地平線を越え、空の奥へ抜ける高さ(画面で) [小さな声, 大きな声]
+const CLIMB_FROM = [0.15, 0.85] as const; // 昇り始める所と、昇りきる所(道のり 0〜1)
+const AIM = [0.0, 0.3] as const; // 向かう先(画面の幅に対する割合。0 = 真ん中)。人ごとに決まっていて、大勢でも 1 か所に集まらない
 const FAR_SIZE = 0.25; // 遠くの波を、実物よりどれだけ大きくするか(0 = 本物の遠近のまま)
 const GRAIN_FAR = 0.45; // 粒の大きさが、遠さでどれだけ変わるか(1 = 本物の遠近のまま)
 const GRAIN_MOST = 1.2; // 手前の粒の、大きさの上限(粒がそろって大きく見えないように)
@@ -220,7 +222,9 @@ const VERT = /* glsl */ `
     float even = pow(max(q, 1.0), ${f(FAR_SIZE)}), wide = p.z * even / length(vec2(dx, dz));
     float mid = ${byPitch(CENTER_Y, 'tone')};
     away = max(0.36, q - wide * dx * ${f(1 / PLANE)});
-    vec2 at = standAt(vec2(x + wide * dz, mid + (p.y - mid) * even), away, uFlip);
+    // 遠さに合わせて昇るので、画面では、遠くの空へまっすぐ上がっていくように見える
+    float climb = mix(${f(CLIMB[0])}, ${f(CLIMB[1])}, (way.z - ${f(REACH[0])}) * ${f(1 / (REACH[1] - REACH[0]))}) * smoothstep(${f(CLIMB_FROM[0])}, ${f(CLIMB_FROM[1])}, k);
+    vec2 at = standAt(vec2(x + wide * dz, mid + (p.y - mid) * even + climb * away), away, uFlip);
     return vec2(at.x, at.y);
   }
   // 遠さによる、粒の大きさ
@@ -454,7 +458,7 @@ const VERT = /* glsl */ `
     vA *= mix(1.0, smoothstep(0.0, 0.2, abs(wild - ${f(CORE_AT)})), inner) * mix(1.0, ${f(CORE_LIGHT)}, core);
     vA *= clamp(0.35 + 0.65 * puff, 0.5, 1.0); // くびれには粒が集まるので、抑える
     vA *= smoothstep(0.0, 0.18, b) * smoothstep(0.02, 0.5, h.y); // 先頭と、声の切れ目は、やわらかく
-    vA *= open * (1.0 - smoothstep(0.68, 1.0, along(a) + ahead)); // 向こう側で溶ける
+    vA *= open * (1.0 - smoothstep(0.8, 1.0, along(a) + ahead)); // 空の奥で溶ける
     vA *= smoothstep(${f(FLOOR_Y)}, ${f(FLOOR_Y + 0.6)}, p.y); // 水面へ届く前に消える
     vA *= 1.0 - smoothstep(${f(TOP - 1.3)}, ${f(TOP)}, spot.y); // 画面の上の端で切れて見えないように、溶かす
     vA *= (0.5 + 0.5 * fract(aSeed.y * 19.0)) * burstLight(gone);

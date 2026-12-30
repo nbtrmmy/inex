@@ -2,6 +2,7 @@ import type { Shake } from '../../shared/protocol.ts';
 
 // スマホの揺れ(devicemotion)から、手の速度を求める。右・上・手前(持っている人のほう)が +、いちばん強い振りの長さが 1。
 // あわせて、スマホの角度も求める(-1〜1)。roll: 右が下 = +, pitch: 振り始めの持ち方より奥へ倒す = +, twist: 右へひねる = +。
+// away は、手前(-1)か奥(1)か。その人の持ち方ではなく、重力に対する本当の角度だけで決まる。
 // 回す速さ(角度の変わる速さ)も求める(-1〜1)。rollSpeed: 右へ倒す = +, pitchSpeed: 奥へ倒す = +, twistSpeed: 上から見て右へ回す = +。
 // 加速度は、振りの終わりで逆を向く(止めるときの力)ので、そのままでは向きにならない。短い間だけ足し合わせて、速度にする。
 const FULL = 2.6; // いちばん強い振りとみなす手の速さ(m/s)。実機で要調整
@@ -13,6 +14,8 @@ const SETTLE = 0.04; // この速さで 0 に戻す(止めたあとに、逆向�
 export const GLOW = 2.5; // 手を止めてから、角度を伝え続ける秒数(shake-field.js の HOLD と合わせる)
 const ROLL = 0.75; // これだけ傾けたら、いっぱい(ラジアン。約 43 度)
 const PITCH = 0.7;
+const AWAY = [15, 70].map((n) => (n * Math.PI) / 180); // 立てた角度で手前の山、寝かせた角度で奥の山 [これ以下で、いちばん手前, これ以上で、いちばん奥](0 = 垂直に立てる, 90 度 = 画面を真上に向けて寝かせる)。実機で要調整
+const AWAY_TIME = 0.06; // その角度をならす秒数(振りの揺れで、場所ががたつかないように)
 const TWIST = 1.1; // これだけひねったら、いっぱい
 const UNTWIST = 1.4; // ひねりがほどける時間(秒)
 const SPIN_FULL = 10; // いちばん速い回し方とみなす速さ(ラジアン/秒。約 570 度/秒)。実機で要調整
@@ -60,6 +63,7 @@ export function createSwing() {
     rest = 0,
     still = Infinity, // 最後に振ってからの秒数
     neutral: number | null = null, // 振り始めの、前後の傾き
+    leaning: number | null = null, // ならした、前後の傾き
     turned = 0, // ひねった角度
     yaw = 0, // そのうち、まっすぐ上を向いた軸のまわりの分(残りは、重力の向きから分かる)
     upBefore: Vec | null = null;
@@ -106,6 +110,7 @@ export function createSwing() {
     still = strength > 0 || pace > SPIN_WAKE ? 0 : still + dt;
     const awake = still < GLOW;
     neutral ??= lean;
+    leaning = leaning === null ? lean : leaning + (lean - leaning) * (1 - Math.exp(-dt / AWAY_TIME));
     if (!awake) neutral += (lean - neutral) * (1 - Math.exp(-dt / 0.3)); // 振っていない間に、その人の持ち方を覚える
     let spin = [0, 0, 0];
     if (rate) {
@@ -129,7 +134,7 @@ export function createSwing() {
       pose = [mix(right, Math.cos(yaw), near, -Math.sin(yaw)), mix(up, Math.cos(neutral), toward, -Math.sin(neutral)), mix(up, Math.sin(neutral), toward, Math.cos(neutral))];
     return {
       strength, x: v[0] * k, y: v[1] * k, z: v[2] * k,
-      facing: facingOf(pose), roll: limit(-Math.asin(limit(up[0])) / ROLL), pitch: limit((lean - neutral) / PITCH), twist: limit(turned / TWIST),
+      facing: facingOf(pose), roll: limit(-Math.asin(limit(up[0])) / ROLL), pitch: limit((lean - neutral) / PITCH), twist: limit(turned / TWIST), away: limit(((leaning - AWAY[0]) / (AWAY[1] - AWAY[0])) * 2 - 1),
       rollSpeed: spin[0], pitchSpeed: spin[1], twistSpeed: spin[2], awake, pose
     };
   }

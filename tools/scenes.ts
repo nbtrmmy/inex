@@ -33,7 +33,7 @@ export function playScene(scene: string) {
         if (n % 2) continue;
         if (does('voice', j)) inex.hearVoice(id, hue, { volume: 0.25 + 0.2 * sin(t * 2 + j), pitch: 0.3 + (0.4 * (j % 7)) / 7, clarity: 0.9, brightness: 0.4, wave: Array.from({ length: 32 }, (_, i) => sin(i * 0.4 + t * 3)) });
         const q = sin(6.28 * (1.8 + (j % 7) * 0.2) * t + j);
-        if (does('shake', j)) inex.hearShake(id, hue, { strength: abs(q), x: 0.8 * q, y: 0.2 * q, z: 0, roll: 0.3 * q, pitch: 0, twist: 0, rollSpeed: 0.7 * q, pitchSpeed: 0, twistSpeed: 0.25 * q });
+        if (does('shake', j)) inex.hearShake(id, hue, { strength: abs(q), x: 0.8 * q, y: 0.2 * q, z: 0, roll: 0.3 * q, pitch: 0, twist: 0, away: sin(j * 2.4), rollSpeed: 0.7 * q, pitchSpeed: 0, twistSpeed: 0.25 * q });
       }
       n++;
     }, 16);
@@ -76,6 +76,8 @@ export function playScene(scene: string) {
     tiltright: (_, q) => [0.8 * q, 0.15 * q, 0.75, 0, 0],
     tiltaway: (_, q) => [0.8 * q, 0, 0, 0.75, 0],
     tiltnear: (_, q) => [0.8 * q, 0, 0, -0.75, 0],
+    front: (_, q) => [0.8 * q, 0.1 * q, 0, 0, 0],
+    away: (_, q) => [0.8 * q, 0.1 * q, 0, 0, 0],
     flat: (_, q) => [0.8 * q, 0.1 * q, 0, 0, 0],
     turning: (t, q) => [0.8 * q, 0.2 * q, 0.8 * sin(t * 4), 0.6 * cos(t * 4), 0],
     twist: (t) => [0.05, 0, 0, 0, 0.8 * sin(t * 9)],
@@ -88,7 +90,7 @@ export function playScene(scene: string) {
         [x, y, roll, pitch, twist] = move(t),
         soon = move(t + 0.01),
         speed = [2, 3, 4].map((i) => max(-1, min(1, (soon[i] - move(t)[i]) * 7.5)));
-      inex.hearShake('p0', 0.08, { strength: min(1, Math.hypot(x, y)), x, y, z: 0, roll, pitch, twist, rollSpeed: speed[0], pitchSpeed: speed[1], twistSpeed: speed[2] });
+      inex.hearShake('p0', 0.08, { strength: min(1, Math.hypot(x, y)), x, y, z: 0, roll, pitch, twist, away: { front: -1, away: 1 }[scene] ?? pitch, rollSpeed: speed[0], pitchSpeed: speed[1], twistSpeed: speed[2] });
     }, 32);
     return;
   }

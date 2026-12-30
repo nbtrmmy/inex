@@ -11,16 +11,13 @@ import type { Hand } from './motion.ts';
 
 // ---------- 調整 ----------
 const LINE = 1.5; // 線の太さ(px)
-const TRACE = 1000; // 指の跡が消えるまでの時間(ms)。古い点から消える
+const TRACE = 1700; // 指の跡が消えるまでの時間(ms)。古い点から消える
 const NOW = 4; // 自分の色になる、いちばん新しい点の数
 const DOT = 4; // 読み取った点の大きさ(px)
 const HORIZON = 3.4, EYE_HIGH = 6.6, EVEN = 0.45; // world.ts の HORIZON, EYE, EVEN
-// 描いた線の奥行き(strokes.ts の同じ名前の値と合わせる)。下ほど手前で太く、上ほど奥で細い。離すと、形のまま地平線へ飛んでいく
+// 描いた線の奥行き(strokes.ts の同じ名前の値と合わせる)。下ほど手前で太く、上ほど奥で細い。離すと、その場に残って消える
 const TOP_Y = 3.9, REACH_Y = -1.952; // スマホの上端と下端の、スクリーンでの高さ
 const NEAR_LINE = [0.55, 1.6]; // 線の太さの倍率 [いちばん奥, いちばん手前]
-const FLY_TIME = 1.5, FLY_FAR = 7, FLY_EASE = 1.9, FLY_BACK = 0.5, FLY_RETURN = 0.07, FLY_IN = 0.12;
-const FLING = 7, FLING_LEN = 1.2, FLING_STRAIGHT = 0.975; // 縦へまっすぐ放った線は、飛んでいかない(スクリーンでは、水に落ちるか、浮かんでほどける)
-const FLY_KEEP = [0.65, 0.8]; // 飛んでいる間は、この割合だけ、消えるのを遅らせる / それが続く秒数
 const WORLD = 10; // 画面の高さを、スクリーンと同じく 10 とする(world.ts の WORLD_H)
 // 声(★ = voice-burst.ts の同じ名前の値と合わせる)
 const LINES = 6; // リボンの線の数。多いと、絡んで見える
@@ -36,8 +33,8 @@ const RADIUS = [2.5, 1.05]; // ★ ふくらむ高さ(中心から、いちば�
 const SIZE = [[0.42, 1.3], [0.5, 1.8]]; // ★ それに掛ける倍率 [小さな声, 大きな声]。低い声(PULSE_SIZE), 高い声(WILD_SIZE)
 const SHARP = 0.4; // 歯の高さ(スクリーンに対する割合)。画面が縦に長いので、同じ高さだと、縦線が並んで見える
 const SPREAD = [0.95, 1.35]; // さらに掛ける倍率 [低い声, 高い声]。スクリーンでは粒が輪郭の外まで散るので、見えている縦幅を測って合わせた
-// 声の奥行き: 手前から入って、地平線へ小さくなっていく(★ ENTER は、画面からはみ出さないように、少し奥。FARTHEST は ★ REACH)
-const ENTER = 0.78, FARTHEST = [3.2, 9], ALONG = 0.6, REACH_TIME = 0.2; // ★ REACH_TIME = 1 / EASE_REACH
+// 声の奥行き: 手前から入って、地平線へ小さくなっていく(★ ENTER は、画面からはみ出さないように、少し奥。FARTHEST は ★ REACH。CLIMB は、地平線を越えて、空へどれだけ昇るか)
+const ENTER = 0.78, FARTHEST = [3.4, 12], CLIMB = [1.0, 1.5], ALONG = 0.6, REACH_TIME = 0.2; // ★ REACH_TIME = 1 / EASE_REACH
 const DEEPEN = [0.03, 0.09]; // 声が出ると奥行きがつき、静まると水平に戻る速さ(秒)
 // 1 音ごとの姿(★ と同じ測り方。ear.ts)。閉じた響き(ま・ん)では、歯が消えて、なめらかになる
 const FIZZ = 0.55; // 息の音(さ・は)で、線が細かく震える幅。本物の音の波形そのもの
@@ -63,8 +60,8 @@ const FIRST = 0.7; // 生まれたときの半径
 const RUN = [5, 0.28, 7]; // ☆ 広がり方 [弾けて飛び出す長さ, その減速の秒数, そのあとの速さ]
 const LIFE = 1100; // 輪が消えるまでの時間(ms)
 const MOVE = 0.31; // ☆ 傾けたとき、中心が横へ動く幅(画面の幅に対する割合)
-const REACH_Q = [0.95, 0.85], PLACES = [0.62, 4.6]; // ☆ 前後に傾けたときの、遠さの変わり方 [手前へ, 奥へ] と、その範囲。手前へ倒すと、大きく迫る
-const HOME = 1.5; // 傾けていないときの遠さ(☆ freeSpot)
+const PLACES = [0.8, 3.6]; // ☆ 山の遠さ [立てて振ったとき, 寝かせて振ったとき]
+const HOME = Math.sqrt(PLACES[0] * PLACES[1]); // まんなかの角度での遠さ
 const LOWEST = 0.84; // 輪の中心を、画面のこの高さより下へは行かせない(手前へ倒しても、輪が見えるように)
 const SQUASH = 0.72; // ☆ 斜めから見ているので、輪は縦につぶれる
 const HEIGHT = 4.6, PUNCH = 1.5, WIDE = [1.7, 3.5]; // ☆ 盛り上がる高さ, 振りの強さの効き方, 裾の広さ
@@ -77,8 +74,7 @@ const EYE = 16; // 見ている所までの距離。小さいほど、遠近が�
 const STALE = 200; // これだけ動きの知らせが来なければ、止まったとみなす(ms)
 const BACK = '#0c0c0c', WHITE = '#f2f2f2', GRAY = '#777';
 
-type Picture = { away: number; lifted: number | null; left: number; right: number; thrown: boolean }; // ひと続きの絵。away = 何倍の遠さか, lifted = 離した時刻
-type Point = { x: number; y: number; at: number; first: boolean; of: Picture }; // x, y は 0〜1
+type Point = { x: number; y: number; at: number; first: boolean }; // x, y は 0〜1
 type Column = { at: number; from: number; turn: number; bands: number[]; size: number; lump: number; breath: number; fizz: number; split: number; hum: number }; // 線の、ある時刻の 1 点。turn = 振動の位相, bands = 口の形と声質, from = 生まれたときの、流れの時間, size = そのときのふくらみ, lump = 1 音ごとの太さ, 残りは息・その震え・弾ける音・閉じた響き
 type Ring = { hand: Hand; arm: number };
 
@@ -114,7 +110,7 @@ export function createPad() {
   resize();
 
   let on = true;
-  let finger = false, trace: Point[] = [], picture: Picture | null = null, drawnAt = 0;
+  let finger = false, trace: Point[] = [];
   let deep = 0, reach = 0.5; // 声の線に、どれだけ奥行きがついているか(0〜1), 声の届く遠さ(0〜1)
   let sending = false, mine = WHITE; // mine = その人の色
   let tape: Column[] = [], from = 1, last = 0; // 線の記録。声がない間も続く。from = 声が入ってくる側
@@ -125,30 +121,16 @@ export function createPad() {
   let rings: (Ring & { at: number })[] = [];
   let back = 0; // 声がないときのまっすぐな線を、どれだけ引っこめているか(0〜1)
 
-  // 離した絵を、地平線へ飛ばす。すぐにまた触れたら、戻ってくる
-  function fly(now: number) {
-    const dt = Math.min(0.1, (now - drawnAt) / 1000);
-    drawnAt = now;
-    for (const p of new Set(trace.map((point) => point.of))) {
-      if (p.thrown) continue;
-      if (p.lifted === null) p.away = 1 + (p.away - 1) * Math.exp(-dt / FLY_RETURN);
-      else p.away = Math.max(p.away, FLY_FAR ** Math.min(1.4, ((now - p.lifted) / 1000 / FLY_TIME) ** FLY_EASE));
-    }
-  }
-  function seenAt({ x, y, of }: Point) {
-    const high = (TOP_Y - HORIZON) / (TOP_Y - REACH_Y), to = ((of.left + of.right) / 2) * (1 - FLY_IN) + 0.5 * FLY_IN;
-    return [(to + (x - to) / of.away) * w, (high + (y - high) / of.away) * h];
-  }
   // 読み取った点と、それを結んだ直線だけ。1 本ずつ、その場所の遠さの太さで引く
   function drawPoints(points: Point[]) {
     points.forEach((p, i) => {
-      const [x, y] = seenAt(p), far = Math.min(8, EYE_HIGH / Math.max(0.01, HORIZON - TOP_Y + (TOP_Y - REACH_Y) * p.y)),
-        thick = Math.min(NEAR_LINE[1], Math.max(NEAR_LINE[0], 1.9 / far)) / p.of.away ** 0.4, dot = DOT * thick;
+      const x = p.x * w, y = p.y * h, far = Math.min(8, EYE_HIGH / Math.max(0.01, HORIZON - TOP_Y + (TOP_Y - REACH_Y) * p.y)),
+        thick = Math.min(NEAR_LINE[1], Math.max(NEAR_LINE[0], 1.9 / far)), dot = DOT * thick;
       g.lineWidth = LINE * thick;
       g.fillRect(x - dot / 2, y - dot / 2, dot, dot);
       if (p.first || !i) return;
       g.beginPath();
-      g.moveTo(...(seenAt(points[i - 1]) as [number, number]));
+      g.moveTo(points[i - 1].x * w, points[i - 1].y * h);
       g.lineTo(x, y);
       g.stroke();
     });
@@ -168,7 +150,7 @@ export function createPad() {
     if (on && lit < 0.02) return; // 描いている間と振っている間は、まっすぐな線は出さない
     const near = from > 0 ? 0 : w, y = mid * h, horizon = (0.5 - HORIZON / WORLD) * h, far = mix(FARTHEST, reach);
     // 道のり x(0〜1)の所の、遠さによる縮み方。声がなければ、どこも 1(まっすぐな水平の線)
-    const shrink = (x: number) => 1 + (mix([ENTER ** -ALONG, far ** -ALONG], x) ** (1 / ALONG) - 1) * deep, level = (x: number) => horizon + (y - horizon) * shrink(x);
+    const shrink = (x: number) => 1 + (mix([ENTER ** -ALONG, far ** -ALONG], x) ** (1 / ALONG) - 1) * deep, level = (x: number) => horizon + (y - horizon) * shrink(x) - deep * (mix(CLIMB, reach) / WORLD) * h * smooth(clamp01((x - 0.15) / 0.75));
     let i = tape.length - 1;
     const points = flat ? [] : seen.reverse().map((c) => {
       const x = (1 - Math.exp(-(flow - c.from) / EASE)) / (1 - Math.exp(-TRAVEL / EASE));
@@ -194,9 +176,9 @@ export function createPad() {
   }
 
   // 輪 1 本。t = 生まれてからの秒数
-  function drawRing({ hand: { pose, roll, pitch, strength, x: vx, y: vy, rollSpeed, pitchSpeed, twistSpeed }, arm }: Ring, t: number) {
-    const far = Math.min(PLACES[1], Math.max(PLACES[0], HOME * Math.exp(pitch * REACH_Q[pitch < 0 ? 0 : 1]))),
-      unit = UNIT * Math.min(w, h) * (HOME / far) ** (1 - EVEN), // 手前ほど大きい。傾けていないときは、もとの大きさ
+  function drawRing({ hand: { pose, roll, away, strength, x: vx, y: vy, rollSpeed, pitchSpeed, twistSpeed }, arm }: Ring, t: number) {
+    const far = PLACES[0] * (PLACES[1] / PLACES[0]) ** ((away + 1) / 2),
+      unit = UNIT * Math.min(w, h) * (HOME / far) ** (1 - EVEN) * (1 + 0.6 * smooth(clamp01((far - 1.5) / 1.9))), // 手前ほど大きい。奥では、スクリーンの山と同じだけ大きめ(☆ FAR_BIG)
       out = RUN[0] * (1 - Math.exp(-t / RUN[1])) + RUN[2] * t, r = FIRST + out,
       cx = (0.5 + roll * MOVE) * w, cy = Math.min(LOWEST, 0.5 - (HORIZON - EYE_HIGH / far) / WORLD) * h,
       wide = r / mix(WIDE, strength), hill = HEIGHT * strength ** PUNCH * Math.exp(-1.1 * wide * wide),
@@ -221,8 +203,7 @@ export function createPad() {
     // 何も届いていなければ、描き直さない(電池と熱のため)
     if (!dirty && !trace.length && !rings.length) return;
     dirty = false;
-    fly(now);
-    trace = trace.filter((p) => now - p.at - (p.of.lifted === null ? 0 : Math.min((now - p.of.lifted) / 1000, FLY_KEEP[1]) * FLY_KEEP[0] * 1000) < TRACE);
+    trace = trace.filter((p) => now - p.at < TRACE);
     rings = on ? rings.filter((r) => now - r.at < LIFE) : [];
     const swing = on && hand?.awake ? hand : null;
 
@@ -255,24 +236,10 @@ export function createPad() {
     color(hue: number) { mine = colorOf(hue); dirty = true; },
     // x, y は 0〜1
     touch(x: number, y: number) {
-      const now = performance.now();
-      if (!picture || (picture.lifted !== null && now - picture.lifted > FLY_BACK * 1000)) picture = { away: 1, lifted: null, left: x, right: x, thrown: false };
-      Object.assign(picture, { lifted: null, left: Math.min(picture.left, x), right: Math.max(picture.right, x) });
-      trace.push({ x, y, at: now, first: !finger, of: picture });
+      trace.push({ x, y, at: performance.now(), first: !finger });
       finger = dirty = true;
     },
-    release() {
-      finger = false; dirty = true;
-      if (!picture || picture.lifted !== null) return;
-      picture.lifted = performance.now();
-      // スクリーンと同じ大きさ(横も縦も)で測る
-      const tall = TOP_Y - REACH_Y, step = (a: Point, b: Point) => Math.hypot(((a.x - b.x) * w * tall) / h, (a.y - b.y) * tall), end = trace.at(-1);
-      let i = trace.length - 1, long = 0;
-      while (i > 0 && !trace[i].first && long < FLING_LEN) { long += step(trace[i], trace[i - 1]); i--; }
-      if (!end || long < FLING_LEN * 0.6) return;
-      const high = Math.abs(end.y - trace[i].y) * tall, direct = step(end, trace[i]);
-      if (direct > FLING_STRAIGHT * long && high > direct * 0.71 && high / Math.max(0.001, (end.at - trace[i].at) / 1000) > FLING) { picture.thrown = true; picture = null; }
-    },
+    release() { finger = false; dirty = true; },
     // マイクの音そのもの(null = 止まった)。voice = スクリーンへ送っている声(null = 声ではない)。side = 入ってくる側
     wave(raw: Float32Array | null, voice: Voice | null, side: number) {
       dirty = true;

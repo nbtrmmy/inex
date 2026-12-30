@@ -16,7 +16,7 @@ import { DEPTH_OF, DRAW_Z, EYE, FLOOR_Y, HORIZON, WORLD_H, calmAt, clamp01, ligh
 //   3. 線    : 通った道が焼き付いたように光り、冷めて、粒にほどけて消える
 //   4. 塵    : 頭からこぼれ、線から吹き出し、風に流されて消える(dust.ts)
 //   奥行き   : 触った高さで決まる。下ほど手前(太く明るい)、上ほど奥(細い)。画面での場所は、触った場所のまま(world.ts の lineAt)
-//   離すと   : 絵が形を保ったまま、地平線へ飛んでいく。すぐにまた触れたら、戻ってきて、続きを待つ
+//   離すと   : その場に刻まれたまま残り、粒にほどける。真下の岩には、線の形の溝が少し長く残る(shake-field.ts の CUT)
 //   5. 煙    : 通った道に湧いて、渦に乗って広がり、消える(smoke.ts)
 
 const PR = options.pr;
@@ -47,14 +47,6 @@ const TAIL_TINT = 0.6; // 尾にその人の色をどれだけ混ぜるか(0 = �
 // 刻まれた光の線(engrave): 通った道が、焼き付いたように光り、冷めて細い刻線として残り、ゆっくり消える。?engrave=0 で無し
 const ENGRAVE_LIFE = 1.7; // 消えきるまでの秒数。長いと、振りや声の表現が見えにくくなる
 const ENGRAVE_FADE_START = ENGRAVE_LIFE * 0.76; // ここまではしっかり光り続け、ここから粒にほどけて「フワン」と消える
-// 離したあと、地平線へ飛んでいく
-const FLY_TIME = 1.5; // この秒数で、下の遠さまで飛ぶ
-const FLY_FAR = 7; // 何倍の遠さまで飛ぶか(大きさは、この分の 1 になる)
-const FLY_EASE = 1.9; // はじめはゆっくり、だんだん速く。大きいほど、はじめがゆっくり
-const FLY_BACK = 0.5; // この秒数のうちにまた触れたら、絵は戻ってくる(顔や文字の続きを描ける)
-const FLY_RETURN = 0.07; // 戻る速さ(秒)
-const FLY_IN = 0.12; // 飛びながら、画面の真ん中へどれだけ寄るか(0 = 真うしろへ)
-const FLY_AGE = [0.35, 1.7, 0.8] as const; // 飛んでいる間の、線の年のとり方 [はじめ, そのあと, 変わる時刻(秒)]。はじめを遅くして、絵のまま飛ばす
 const BEHIND = 0.45; // 手前の山のうしろに入った線の、透けて見える明るさ(0 = 隠れる)
 const NEARER = 0.82; // 線を、真下の地面より、どれだけ手前とみなすか(平らな岩の起伏では隠れず、山にだけ隠れるように)
 const ENGRAVE_HOT = 0.5; // 通った直後だけ足される、短い強い光
@@ -174,10 +166,7 @@ interface Stroke extends SmokeOwner {
   active: boolean;
   gliding: number; // 指を離して滑っている間は、離した時刻
   ended: number;
-  picture: Picture | null; // 一緒に飛んでいく絵。放った線(落ちる・浮かぶ)は null
-  clock: { value: number }; // この線の時計(秒)。飛んでいる間は、進み方が変わる
-  seen: number; // 前のコマの時刻(ms)
-  mark: { x: number; y: number }; // 前のコマの場所(地面を照らすため)
+  mark: { x: number; y: number }; // 前のコマの場所(地面を照らし、溝を彫るため)
   lastMsg: number; // 最後に点が届いた時刻(end が届かなかったときの見張り用)
   mode: null | 'fall' | 'splat' | 'rise'; // null = 指で操作 / 'fall' = 下へ放って落ちている / 'splat' = 床に当たった / 'rise' = 上へ放ってほどけている
   sink: boolean; // 水面を突き抜けて、水の中を進んでいる
@@ -204,15 +193,6 @@ interface Stroke extends SmokeOwner {
   ballK: number; // 玉の大きさの倍率(止まると少しふくらむ)
   dwellK: number;
   dwell: number; // 止まっている秒数(長く止まるほど、玉の形が残る)
-}
-
-// ひと続きに描いた絵(顔の輪郭・目・口など)。離すと、まとまって飛んでいく
-interface Picture {
-  away: number; // 何倍の遠さにあるか(1 = 描いた場所)
-  lifted: number | null; // 指を離した時刻(ms)。触れている間は null
-  flown: number; // 離してからの秒数
-  left: number; // 絵の左右の端
-  right: number;
 }
 
 interface Plume {
@@ -313,6 +293,7 @@ const ENGRAVE_FRAG = /* glsl */ `
 
 export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps) {
   const { scene } = stage;
+  const uClock = { value: 0 };
   const strokes: Stroke[] = [];
   const active = new Map<string, Stroke>(); // 端末ごとの、描いている途中の線
   const plumes: Plume[] = []; // 遅れて立ちのぼる煙
@@ -325,42 +306,6 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     sc = new THREE.Vector3(),
     ps = new THREE.Vector3(),
     tmpB = new THREE.Color();
-  const pictures = new Map<string, Picture>(); // 端末ごとの、いまの絵
-  let mirrored = false; // 水に映る姿を描いている間
-  // 触れた: まだ離れたばかりの絵があれば、その続き。なければ新しい絵
-  function openPicture(sourceId: string, x: number) {
-    let picture = pictures.get(sourceId);
-    if (!picture || (picture.lifted !== null && performance.now() - picture.lifted > FLY_BACK * 1000)) pictures.set(sourceId, (picture = { away: 1, lifted: null, flown: 0, left: x, right: x }));
-    picture.lifted = null;
-    return picture;
-  }
-  function lift(s: Stroke) {
-    if (s.picture && s.picture === pictures.get(s.sourceId)) s.picture.lifted ??= performance.now();
-  }
-  function fly(picture: Picture, dt: number, now: number) {
-    if (picture.lifted === null) picture.away = 1 + (picture.away - 1) * Math.exp(-dt / FLY_RETURN);
-    else {
-      picture.flown = (now - picture.lifted) / 1000;
-      picture.away = Math.max(picture.away, FLY_FAR ** Math.min(1.4, (Math.max(0, picture.flown) / FLY_TIME) ** FLY_EASE));
-    }
-  }
-  // 飛んでいる絵の中の点 → 画面の場所。目から見て、絵の真うしろの地平線へ向かう。全体を同じ割合で縮めるので、円は円のまま
-  function placeOf(s: Stroke, x: number, y: number) {
-    const k = 1 / (s.picture?.away ?? 1),
-      to = s.picture ? ((s.picture.left + s.picture.right) / 2) * (1 - FLY_IN) : 0;
-    return { x: to + (x - to) * k, y: HORIZON + (y - HORIZON) * k, k };
-  }
-  function layOut(s: Stroke) {
-    const { x, y, k } = placeOf(s, 0, 0),
-      // 水に映る姿は、水面で上下を返してから遠ざけ、floor.ts がもう一度返して引く
-      high = mirrored ? (2 * FLOOR_Y - HORIZON) * (1 - k) : y;
-    s.mesh.position.set(x, high, 0.1);
-    s.tail.position.set(x, high, 0);
-    for (const part of [s.mesh, s.tail]) part.scale.set(k, k, 1);
-    if (!s.head) return;
-    s.head.points.position.set(x + s.pos.x * k, high + s.pos.y * k, DRAW_Z);
-    s.head.points.scale.setScalar(s.size * s.ballK * k);
-  }
   // 入力は 0..1 の座標。ワールド座標に変換する。縦は、スマホの上端〜下端が、そのまま高さになる。
   // 横は、触れた場所だけが画面の端から端へ対応し(左端に触れれば、画面の左端)、そこから先は、縦と同じ縮尺で動く。だから円は円のまま。
   // 前の線がまだ光っている間に描き足した線は、前の線と同じ基準で置く(目・鼻・口が、ばらばらの場所に離れない)
@@ -401,7 +346,6 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
       if (active.get(old.sourceId) === old) active.delete(old.sourceId);
       removeStroke(old);
     }
-    const clock = { value: performance.now() * 0.001 };
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((MAX_STROKE_POINTS + 1) * 2 * 3), 3));
     geo.setAttribute('aSide', new THREE.BufferAttribute(strokeSide, 1));
@@ -414,7 +358,7 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
       geo,
       new THREE.ShaderMaterial({
         uniforms: {
-          uClock: clock,
+          uClock,
           uShare: { value: 1 - BEHIND },
           uTint: { value: new THREE.Vector3(1, 1, 1) },
         },
@@ -442,7 +386,7 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     const glow = typeof hue === 'number' ? glowOf(color) : color;
     const tintC = WHITE.clone().lerp(color, 0.45); // 焼き付いた直後の光に混ざる、その人の色
     mesh.material.uniforms.uTint.value.set(tintC.r, tintC.g, tintC.b);
-    ghost.material.uniforms = { uClock: clock, uTint: mesh.material.uniforms.uTint, uShare: { value: BEHIND } };
+    ghost.material.uniforms = { uClock, uTint: mesh.material.uniforms.uTint, uShare: { value: BEHIND } };
     // 尾: やわらかい光の玉を軌跡に沿って重ねる(帯にすると、急に曲がった所でギザギザになるため)
     const tail = new THREE.InstancedMesh(
       haloGeo,
@@ -486,9 +430,6 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
       active: true,
       gliding: 0,
       ended: 0,
-      picture: openPicture(sourceId, p.x),
-      clock,
-      seen: performance.now(),
       mark: { x: p.x, y: p.y },
       lastMsg: performance.now(),
       mode: null,
@@ -549,9 +490,6 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     s.endFast = clamp01(sp / FAST); // 速く離すほど、鋭い払いで終わる
     if (s.endFast > FLICK_FROM) sound.flick(...heardAt(s), s.mv.x / sp, s.endFast);
     if (Math.abs(vy) > FLING && Math.abs(vy) > 0.55 * sp && flung(s)) {
-      // 放った線は、絵と一緒には飛ばない(落ちて水に当たる・浮かんでほどける)
-      lift(s);
-      s.picture = null;
       if (vy < 0) s.mode = 'fall';
       else {
         s.mode = 'rise';
@@ -561,7 +499,6 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
       return;
     }
     s.gliding = performance.now();
-    lift(s);
     s.target.copy(s.ahead.at(-1) ?? s.target);
     s.target.addScaledVector(s.mv, GLIDE_REACH); // 行き先を少し先へずらし、バネのまま流す
   }
@@ -598,10 +535,6 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
   }
 
   function updateStroke(s: Stroke, dt: number, now: number) {
-    const flown = s.picture?.lifted == null ? 0 : (now - s.picture.lifted) / 1000,
-      pace = flown <= 0 ? 1 : flown < FLY_AGE[2] ? FLY_AGE[0] : FLY_AGE[1];
-    s.clock.value += ((now - s.seen) / 1000) * pace;
-    s.seen = now;
     if (s.active && !s.gliding && s.mode === null && now - s.lastMsg > LOST) {
       if (active.get(s.sourceId) === s) active.delete(s.sourceId);
       glideStroke(s); // end が届かなかったものとして、終わらせる
@@ -718,12 +651,8 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
           b: s.b,
           bw: s.bw, // その点での筆の太さ
           c: last ? last.c + d : 0,
-          t: s.clock.value,
+          t: uClock.value,
         });
-        if (s.picture) {
-          s.picture.left = Math.min(s.picture.left, s.pos.x);
-          s.picture.right = Math.max(s.picture.right, s.pos.x);
-        }
         if (last && !s.sink) {
           s.resAcc += d * SMOKE_PER_UNIT;
           const n = Math.floor(s.resAcc);
@@ -759,6 +688,8 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     if (s.head) {
       const { head } = s;
       s.size = sizeAt(s.pos.y);
+      head.points.position.set(s.pos.x, s.pos.y, DRAW_Z);
+      head.points.scale.setScalar(s.size * s.ballK);
       head.update(now * 0.001, s.pos, Math.min(1, s.speed / FAST), s.size, s.size * s.ballK);
       if (s.mode === 'splat') {
         // 落ちた玉: 一瞬でつぶれ、つぶれたまま粒にほどけて広がる。尾は縮む
@@ -790,7 +721,6 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     if (s.lineFrom < s.pts.length) buildLine(s);
     if (options.engrave) dissolveLine(s);
     if (s.swell > 0 || s.tail.visible) buildTail(s);
-    layOut(s);
   }
 
   // 残る「軌道」の線。変わった所(新しい点と、抜きのすぼまり)だけ作り直す
@@ -869,16 +799,15 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
   // 線が本当に粒へほどけて、そのまま煙として漂い、フワッと消える
   function dissolveLine(s: Stroke) {
     const pts = s.pts,
-      sec = s.clock.value;
+      sec = uClock.value;
     while (s.dissIdx < pts.length && sec - pts[s.dissIdx].t > ENGRAVE_FADE_START) {
       const p = pts[s.dissIdx++];
       if (p.y < FLOOR_Y + 0.15) continue; // 水の中の点は、粒にせず線のまま溶ける(粒が水面に張りつかないように)
       for (let j = 0; j < ENGRAVE_TO_DUST; j++) {
         const a = Math.random() * Math.PI * 2,
-          at = placeOf(s, p.x, p.y), // 飛んでいる途中なら、いま見えている場所から
-          r = ENGRAVE_GLOW * sizeAt(p.y) * Math.random() * 0.9 * at.k,
-          o = (0.4 + Math.random() * 0.8) * Math.sqrt(at.k); // 線の形からふわっと散る
-        smoke.add(at.x + Math.cos(a) * r, at.y + Math.sin(a) * r, Math.cos(a) * o, Math.sin(a) * o, s, s.tint, { buoy: 0.4 + Math.random() * 0.5, bright: 1.6, late: Math.random() * 0.8 - 0.8 });
+          r = ENGRAVE_GLOW * sizeAt(p.y) * Math.random() * 0.9,
+          o = 0.4 + Math.random() * 0.8; // 線の形からふわっと散る
+        smoke.add(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, Math.cos(a) * o, Math.sin(a) * o, s, s.tint, { buoy: 0.4 + Math.random() * 0.5, bright: 1.6, late: Math.random() * 0.8 - 0.8 });
       }
     }
   }
@@ -990,7 +919,7 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
       pace = clamp01(s.speed / RIM_FULL);
     if (s.speed < 0.4 || pts.length < 3) return;
     let first = pts.length - 1;
-    while (first > 1 && s.clock.value - pts[first - 1].t < RIM_BACK) first--;
+    while (first > 1 && uClock.value - pts[first - 1].t < RIM_BACK) first--;
     const n = Math.floor(dt * (RIM_RATE[0] + (RIM_RATE[1] - RIM_RATE[0]) * pace) * Math.pow(crowdK(), 3) + Math.random()); // 大勢のときは、ぐっと減らす(重くなるため。画面は人数で埋まる)
     for (let j = 0; j < n; j++) {
       const i = Math.max(1, pts.length - 1 - Math.floor((pts.length - first) * Math.pow(Math.random(), 1.6))), // 先端に近いほど多い
@@ -1207,13 +1136,9 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
   }
   function leave(sourceId: string) {
     const s = active.get(sourceId);
-    if (s) {
-      lift(s);
-      endStroke(s);
-    }
+    if (s) endStroke(s);
     active.delete(sourceId);
     anchors.delete(sourceId);
-    pictures.delete(sourceId);
   }
   // ある端末の線と煙だけを消す
   function clear(sourceId: string) {
@@ -1224,19 +1149,18 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     }
     active.delete(sourceId);
     anchors.delete(sourceId);
-    pictures.delete(sourceId);
     smoke.erase(ownerOf(sourceId));
   }
 
   // ---------- 毎フレーム ----------
   function update(dt: number, now: number) {
-    for (const picture of new Set(strokes.map((s) => s.picture))) if (picture) fly(picture, dt, now);
+    uClock.value = now * 0.001;
     const drawing: Drawing[] = []; // 音にする、描いている人
     for (let i = strokes.length - 1; i >= 0; i--) {
       const s = strokes[i];
       updateStroke(s, dt, now);
       // 終わってしばらく経った線は片づける
-      if (!s.active && !s.head && s.clock.value - (s.pts.at(-1)?.t ?? 0) > ENGRAVE_LIFE) {
+      if (!s.active && !s.head && now - s.ended > ENGRAVE_LIFE * 1000) {
         removeStroke(s);
         strokes.splice(i, 1);
       }
@@ -1287,11 +1211,6 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
     leave,
     update,
     movers,
-    // 水に映る姿を描く間
-    flip(on: boolean) {
-      mirrored = on;
-      for (const s of strokes) if (s.picture && s.picture.away > 1.001) layOut(s);
-    },
     // 地面を照らす、線の新しい部分
     marks: () =>
       strokes
@@ -1299,7 +1218,7 @@ export function createStrokes({ stage, dotTex, smoke, dust, floor, sound }: Deps
         .map((s) => {
           const from = s.mark;
           s.mark = { x: s.pos.x, y: s.pos.y };
-          return { from, to: s.mark, color: s.glow };
+          return { from, to: s.mark, color: s.glow, wide: s.mode === null ? sizeAt(s.pos.y) * s.bw : 0 }; // 放った線は、照らすだけで彫らない
         }),
     // 航跡の発生源(速いほど多く出る)
     emitters: () => heads().map((s) => ({ x: s.pos.x, y: s.pos.y, vx: s.vel.x, vy: s.vel.y, hue: s.hue, rate: 0.25 + 0.75 * Math.min(1, s.speed / FAST) })),

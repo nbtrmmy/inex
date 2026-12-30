@@ -78,7 +78,6 @@ export function createExperience(parts: GpuParts = gpuParts) {
   function sketch(on: boolean) {
     ground?.flip(on);
     voice?.flip(on);
-    strokes.flip(on);
     smoke.sketch(on);
     sketchHeads(on);
   }

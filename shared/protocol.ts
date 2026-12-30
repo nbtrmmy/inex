@@ -34,6 +34,7 @@ export interface Shake {
   roll?: number;
   pitch?: number;
   twist?: number;
+  away?: number; // 手前の山(-1)か、奥の山(1)か。重力に対する、スマホの前後の角度
   rollSpeed?: number;
   pitchSpeed?: number;
   twistSpeed?: number;
@@ -117,7 +118,7 @@ function readVoice(v: any): Voice | undefined {
 function readShake(s: any): Shake | undefined {
   if (!between(s?.strength, 0, 1) || ![s.x, s.y, s.z].every((n) => between(n, -1, 1))) return undefined;
   const out: Shake = { strength: s.strength, x: s.x, y: s.y, z: s.z };
-  for (const key of ['roll', 'pitch', 'twist', 'rollSpeed', 'pitchSpeed', 'twistSpeed'] as const) {
+  for (const key of ['roll', 'pitch', 'twist', 'away', 'rollSpeed', 'pitchSpeed', 'twistSpeed'] as const) {
     if (missing(s[key])) continue;
     if (!between(s[key], -1, 1)) return undefined;
     out[key] = s[key];

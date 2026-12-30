@@ -146,7 +146,7 @@ function showSwing(swing: ReturnType<typeof createSwing>) {
     if (now - drawn < 60) return; // 角度は、いまの値
     drawn = now;
     const say = (n: number, plus: string, minus: string) => `${n >= 0 ? plus : minus} ${Math.abs(n).toFixed(2)}`;
-    box.textContent = `振り   ${best.strength.toFixed(2)}\n${say(best.x, '右', '左')}\n${say(best.y, '上', '下')}\n${say(best.z, '手前', '奥')}\n傾き   ${say(hand.roll, '右', '左')}\n前後   ${say(hand.pitch, '奥', '手前')}\nひねり ${say(hand.twist, '右', '左')}\n回す速さ ${Math.hypot(best.rollSpeed ?? 0, best.pitchSpeed ?? 0, best.twistSpeed ?? 0).toFixed(2)}\n符号 ${swing.sign() < 0 ? '逆(iPhone)' : '規格どおり'}`;
+    box.textContent = `振り   ${best.strength.toFixed(2)}\n${say(best.x, '右', '左')}\n${say(best.y, '上', '下')}\n${say(best.z, '手前', '奥')}\n傾き   ${say(hand.roll, '右', '左')}\n前後   ${say(hand.pitch, '奥', '手前')}\n山の場所 ${say(hand.away, '奥', '手前')}\nひねり ${say(hand.twist, '右', '左')}\n回す速さ ${Math.hypot(best.rollSpeed ?? 0, best.pitchSpeed ?? 0, best.twistSpeed ?? 0).toFixed(2)}\n符号 ${swing.sign() < 0 ? '逆(iPhone)' : '規格どおり'}`;
   };
 }
 async function startMotion() {
