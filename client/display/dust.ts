@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CURL, LIT, createGrainPool, type Lights } from './grain-pool.ts';
-import { DRAW_Z, FLOOR_Y, LIGHT_AT, FLOOR_SPREAD, f } from './world.ts';
+import { DRAW_Z, FLOOR_Y, LIGHT_AT, FLOOR_SPREAD, GRAIN_AT, f } from './world.ts';
 
 // 塵: 頭からこぼれて、太陽風に流されて曲がる尾、線から吹き出す粒、床に当たったしぶき。どれもすぐ消える
 
@@ -20,6 +20,7 @@ const LONGEST = 3.2; // いちばん長く生きる粒(秒)
 const STEP = /* glsl */ `
   uniform float uDt, uTime;
   ${CURL}
+  ${GRAIN_AT}
   // extra = (湧いてからの秒数), birth = (寿命, 重さ, きらめく粒か), birth2 = (色)
   void advance(inout vec4 m, inout vec4 extra, vec4 birth, vec4 birth2, ivec2 cell) {
     extra.x += uDt;
@@ -35,7 +36,7 @@ const STEP = /* glsl */ `
       m.zw = m.zw * exp(-${f(SPLASH_DRAG)} * uDt) + (flow + vec2(0.0, 0.5)) * slow * uDt;
       m.w -= ${f(GRAVITY)} * g * (1.0 - 0.88 * slow) * uDt;
     } else m.zw = m.zw * exp(-1.6 * uDt) + vec2(${f(WIND[0])}, ${f(WIND[1])}) * uDt;
-    m.xy += m.zw * uDt;
+    m.xy += m.zw * uDt * min(1.0, grainAt(m.y)); // 奥の粒ほど、ゆっくり動いて見える
     if (m.y < ${f(FLOOR_Y)}) {
       // 床: しぶきは弱くはね返って、床の上を横へ滑る。ふつうの塵は床の上にとどまる
       m.y = ${f(FLOOR_Y)};
@@ -50,11 +51,12 @@ const DRAW = /* glsl */ `
   ${LIT}
   ${LIGHT_AT}
   ${FLOOR_SPREAD}
+  ${GRAIN_AT}
   void draw(vec4 m, vec4 extra, vec4 birth, vec4 birth2, int id) {
     float left = max(0.0, 1.0 - extra.x / birth.x), g = birth.y, spark = birth.z;
     float hot = mix(${f(SLOW_LIGHT)}, ${f(FAST_LIGHT)}, min(1.0, length(m.zw) / ${f(FAST_SPEED)}));
     float fade = g > 0.0 ? left * left * (3.0 - 2.0 * left) * ${f(SPLASH_GAIN)} : left * left; // しぶきは、なめらかに消える
-    float size = uPx * (1.0 + spark); // きらめく粒(約 1 割)は 2 倍の大きさで、1 粒を暗くする
+    float size = uPx * (1.0 + spark) * grainAt(m.y); // きらめく粒(約 1 割)は 2 倍の大きさで、1 粒を暗くする
     vCol = lit(birth2.rgb * fade * 0.85 * hot * lightAt(m.y), m.xy) * min(1.0, size * size) * mix(1.0, 0.4, spark);
     gl_PointSize = max(size, 1.0);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(m.x, m.y + spreadAt(m.y, float(id)), 0.0, 1.0);

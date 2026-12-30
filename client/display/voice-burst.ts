@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import type { Voice } from '../../shared/protocol.ts';
 import type { Singing } from './sound.ts';
 import { toneOf, toneTex } from './tones.ts';
-import { FLOOR_Y, clamp01, f, mix, smooth } from './world.ts';
+import { FLOOR_Y, PLANE, STAND, clamp01, f, mix, smooth } from './world.ts';
 import { BANDS, OUTLINE_GLSL, bandsOfWave, lumpOf, nextTurn, paceAt } from '../../shared/voice-shape.ts';
 
 // 声の波。声が画面の外から流れ込み、伸びていく粒の立体を「生み出す」(もとからある形を動かすのではない)
+//  - 奥行き     : 手前の角から大きく飛び込んで、小さくなりながら、地平線へ走る。大きな声ほど、遠くまで届く
 //  - 静かなとき : 何もない
 //  - 話し始め   : 画面の左か右の外から、ふわっと入ってきて、向こう側まで伸びる
 //  - 話している間: 同じ 1 つの波が流れ続ける。新しい声は入口から入り、前の声は形を保ったまま先へ流れていく
@@ -118,6 +119,16 @@ const OWN_LOUD_RANGE = 8; // いつもの大きさから、これだけ離れた
 const LOUD_CONTRAST = 1.2; // 大きい・小さいの差を、どれだけ強めるか
 const STALE = 0.3; // この秒数、声が届かなければ止まったとみなす
 
+// 奥行き: 波の道のりが、そのまま遠さになる(1 = 線を描く面。world.ts)
+const ENTER = 0.56; // 入口の遠さ。小さいほど、手前で大きく見える
+const REACH = [3.2, 9] as const; // 向こう側の遠さ [小さな声, 大きな声]。声は、大きいほど遠くまで届く
+const ALONG = 0.6; // 道のりの割りふり(0 = 遠くまで等しい割合で, 1 = 画面の上で等しい間隔で)。小さいと、声の山が遠くで詰まる
+const EASE_REACH = 5; // 届く遠さが、声の大きさを追いかける速さ(速いと、波の先が前後にがたつく)
+const AIM = [0.02, 0.4] as const; // 向かう先(画面の幅に対する割合。0 = 真ん中)。人ごとに決まっていて、大勢でも 1 か所に集まらない
+const FAR_SIZE = 0.25; // 遠くの波を、実物よりどれだけ大きくするか(0 = 本物の遠近のまま)
+const GRAIN_FAR = 0.45; // 粒の大きさが、遠さでどれだけ変わるか(1 = 本物の遠近のまま)
+const GRAIN_MOST = 1.2; // 手前の粒の、大きさの上限(粒がそろって大きく見えないように)
+
 // 声の高さで、波の姿が変わる。[低い声, 高い声]
 const CENTER_Y = [-1.4, 2.1] as const; // 高さ
 const RADIUS = [2.5, 1.05] as const; // 太さ(低い = 大きな竜巻, 高い = きゅっと締まった竜巻)。声の強さでも少し変わる
@@ -187,7 +198,7 @@ const byPulse = ([low, high]: Range, p = 'swell') => `mix(${f(mix(1, low, PULSE)
 const VERT = /* glsl */ `
   attribute vec4 aSeed;
   uniform sampler2D uTable, uChunks, uTones;
-  uniform float uW, uPx, uWarm;
+  uniform float uW, uPx, uWarm, uFlip;
   varying float vA;
   varying vec3 vTone;
   int row;
@@ -195,8 +206,27 @@ const VERT = /* glsl */ `
   vec2 axis;
   vec4 b0, b1, sound; // 流れの時間 b に入ってきた音。solid の前に、listen で読む
 
-  vec3 unit(vec3 v) { return v / max(length(v), 1e-4); } // 長さ 0 でも壊れない
   vec4 info(int i) { return texelFetch(uTable, ivec2(${STEPS * CELLS} + i, row), 0); }
+  ${STAND}
+  float away; // いま置いた粒の遠さ
+  // 波の中の場所(道のりの向き x, 高さ y, 波の中での手前 z)→ 画面の場所
+  vec2 seen(vec3 p) {
+    vec4 way = info(${4 + PULSES}); // z = 届く遠さ, w = 向かう先
+    float k = (p.x / uW + 0.52) / 1.05, q = pow(max(mix(${f(ENTER ** -ALONG)}, pow(way.z, ${f(-ALONG)}), max(k, -0.1)), 0.18), ${f(-1 / ALONG)});
+    // 手前の角から、向かう先へ、まっすぐ
+    float from = -0.52 * uW * ${f(ENTER)}, to = way.w * uW * way.z, dx = to - from, dz = (way.z - ${f(ENTER)}) * ${f(PLANE)};
+    float x = from + dx * (q - ${f(ENTER)}) / (way.z - ${f(ENTER)});
+    // 波の太さの向きは、進む向きに垂直
+    float even = pow(max(q, 1.0), ${f(FAR_SIZE)}), wide = p.z * even / length(vec2(dx, dz));
+    float mid = ${byPitch(CENTER_Y, 'tone')};
+    away = max(0.36, q - wide * dx * ${f(1 / PLANE)});
+    vec2 at = standAt(vec2(x + wide * dz, mid + (p.y - mid) * even), away, uFlip);
+    return vec2(at.x, at.y);
+  }
+  // 遠さによる、粒の大きさ
+  float grainAt() { return min(${f(GRAIN_MOST)}, pow(away, ${f(-GRAIN_FAR)})); }
+
+  vec3 unit(vec3 v) { return v / max(length(v), 1e-4); } // 長さ 0 でも壊れない
   // 流れの時間 b に入ってきた声。目盛りの間はなめらかにつなぐ
   vec4 heard(float b, int cell) {
     float k = max(b, 0.0) / ${f(STEP)}, i = floor(k);
@@ -316,13 +346,14 @@ const VERT = /* glsl */ `
     vA = ${byPitch(RIM_LIGHT, 'swell')} * show * mix(1.0, 0.25 + 1.5 * puffs, ${f(RIM_PUFF)}) * mix(1.0, 0.9, away) * mix(0.5, 1.3, r2.z) * (1.0 + 0.3 * hit);
     vA *= mix(0.45, 1.0, smoothstep(0.0, 0.45, high)); // 細い所は、上下の縁と中が重なるので、白くつぶれないように
     vA *= (1.0 - 0.35 * wild) * burstLight(gone);
-    vA *= 1.0 - smoothstep(${f(TOP - 1.3)}, ${f(TOP)}, to.y); // 画面の上の端では、波と一緒に溶ける
+    vec2 spot = seen(to);
+    vA *= 1.0 - smoothstep(${f(TOP - 1.3)}, ${f(TOP)}, spot.y); // 画面の上の端では、波と一緒に溶ける
     vA *= smoothstep(0.0, 0.05, s) * (1.0 - smoothstep(0.7, 0.98, s)) * smoothstep(0.0, 0.18, b) * smoothstep(0.02, 0.5, h.y);
     vA *= smoothstep(${f(FLOOR_Y)}, ${f(FLOOR_Y + 0.6)}, to.y);
-    float small = uPx * mix(${f(DUST_SIZE[0])}, ${f(DUST_SIZE[1])}, r2.w);
+    float small = uPx * mix(${f(DUST_SIZE[0])}, ${f(DUST_SIZE[1])}, r2.w) * grainAt();
     gl_PointSize = max(1.0, small);
     vA = clamp(vA * min(1.0, small * small), 0.0, 3.0);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(to.x * side, to.y, 0.0, 1.0);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(spot.x * side, spot.y, 0.0, 1.0);
   }
 
   void main() {
@@ -405,9 +436,8 @@ const VERT = /* glsl */ `
     p.yz += axis0 + (rad0 + far) * vec2(cos(late) * 0.95, sin(late)) - q.yz;
     p.x -= far * 0.35;
     p.y += ${byPitch(CENTER_Y, 'tone')} + B.x - ${f(WILD_DROP)} * wild * puff;
-    p.xy *= 1.0 + 0.045 * p.z; // 手前ほど大きい
     p.x += ahead * 1.05 * uW; // 慣性
-    p.x *= side; // 右から入る波は、左右が逆
+    vec2 spot = seen(p); // 右から入る波は、左右が逆
 
     // 光の向き + ふちの光 + 裏側は暗く。これで立体に見える
     n.x *= side;
@@ -426,13 +456,13 @@ const VERT = /* glsl */ `
     vA *= smoothstep(0.0, 0.18, b) * smoothstep(0.02, 0.5, h.y); // 先頭と、声の切れ目は、やわらかく
     vA *= open * (1.0 - smoothstep(0.68, 1.0, along(a) + ahead)); // 向こう側で溶ける
     vA *= smoothstep(${f(FLOOR_Y)}, ${f(FLOOR_Y + 0.6)}, p.y); // 水面へ届く前に消える
-    vA *= 1.0 - smoothstep(${f(TOP - 1.3)}, ${f(TOP)}, p.y); // 画面の上の端で切れて見えないように、溶かす
+    vA *= 1.0 - smoothstep(${f(TOP - 1.3)}, ${f(TOP)}, spot.y); // 画面の上の端で切れて見えないように、溶かす
     vA *= (0.5 + 0.5 * fract(aSeed.y * 19.0)) * burstLight(gone);
     vTone = mix(vTone, person, mix(${f(TONE_MIX[0])}, ${f(TONE_MIX[1])}, smoothstep(0.45, 0.95, 1.0 - min(abs(n.z), 1.0)))); // 縁ほど、その人の色
-    float size = uPx * mix(0.0095, 0.0135, fract(aSeed.x * 29.0)) * (1.0 - 0.2 * own4.x); // どの粒もほぼ同じ細かさ
+    float size = uPx * grainAt() * mix(0.0095, 0.0135, fract(aSeed.x * 29.0)) * (1.0 - 0.2 * own4.x); // どの粒もほぼ同じ細かさ
     gl_PointSize = max(1.0, size);
     vA = clamp(vA * min(1.0, size * size), 0.0, 3.0);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(p.xy, 0.0, 1.0);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(spot.x * side, spot.y, 0.0, 1.0);
   }
 `;
 const FRAG = /* glsl */ `
@@ -539,6 +569,8 @@ function newStream(v: Singer, row: number, lean: number, pitch: number, loud: nu
     ripple: 0, // 波の位相
     step: -1, // 書き終えた目盛り
     slim: null as number | null,
+    reach: loud, // 届く遠さ(0〜1)
+    aim: mix(...AIM, v.own[5]),
     flow: between(0, 1), // 縁の粒が、逆向きに流れた量
     side: v.side ?? (Math.abs(lean) < 0.3 ? either() : lean > 0 ? -1 : 1), // 1 = 左から, -1 = 右から。スマホが決めていれば、手元の線と同じ側
     y: v.own[0] * 2 - 1,
@@ -574,6 +606,7 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
     uW: { value: worldW },
     uPx: { value: 200 },
     uWarm: { value: 1 },
+    uFlip: { value: 0 },
   };
 
   const seed = new Float32Array(COUNT * 4);
@@ -816,6 +849,9 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
     table.set([S.clock, S.level, S.gone, S.side, S.y * mix(Y_SPREAD[0], Y_SPREAD[1], crowd), S.tilt * mix(1, FAN, crowd), S.curl, S.twist, S.phase, S.turn, S.slim, v.tone, S.slid, S.whirl, S.inner, S.wind], o);
     table[o + (4 + PULSES) * 4] = S.flow;
     table[o + (4 + PULSES) * 4 + 1] = S.last;
+    S.reach += (S.swell - S.reach) * near(1 / EASE_REACH);
+    table[o + (4 + PULSES) * 4 + 2] = mix(...REACH, S.reach);
+    table[o + (4 + PULSES) * 4 + 3] = S.aim;
     // 入口からの道のりの分だけ、前の声を並べる
     const strips = [['swell', PULSE_TRAVEL], ['glow', PULSE_TRAVEL], ['pitch', PITCH_TRAVEL], ['hit', HIT_TRAVEL]] as const;
     strips.forEach(([key, travel], strip) => {
@@ -897,5 +933,6 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
   function resize(w: number) {
     uniforms.uW.value = w;
   }
-  return { group, hear, leave, update, resize, singing: () => streams.map((S) => S.song) };
+  const flip = (on: boolean) => void (uniforms.uFlip.value = on ? 1 : 0); // 水に映る姿を描く間
+  return { group, hear, leave, update, resize, flip, singing: () => streams.map((S) => S.song) };
 }

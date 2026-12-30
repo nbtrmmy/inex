@@ -4,7 +4,7 @@ import { createSpray, makeJets, type Jet, type Run } from './shake-spray.ts';
 import type { Quake, Sound } from './sound.ts';
 import { toneColors, toneOf } from './tones.ts';
 import { GROUND, HEIGHT, PLACE, gridOf } from './ground.ts';
-import { PLANE, PROJECT, distanceAt, distanceOf, clamp, clamp01, f, footAt, mix, rowOf, scaleAt } from './world.ts';
+import { FAR_Q, NEAR_Q, PLANE, PROJECT, distanceAt, distanceOf, clamp, clamp01, f, footAt, mix, rowOf, scaleAt } from './world.ts';
 
 // 振りの表現: 画面いっぱいに敷きつめた粒の大地。振ると、そこが一気に隆起して山になり、ひと振りごとに波が大地を走る。
 // スマホの角度で、盛り上がる場所が動く(右へ傾ければ右、奥へ倒せば奥)。
@@ -101,6 +101,10 @@ const TONE_GAIN = 1.5; // その人の色の粒の明るさ(白い粒と、同�
 const SMALL = 0.34; // 大勢のとき、山の広がりが何倍まで小さくなるか(全員同じ)
 const CROWD = 6; // 何人くらいから小さくなるか(大きいほどゆっくり)
 
+// 描いた線が、真下の地面を照らす光
+const TRAIL = [1.3, 0.32] as const; // 光の広さ [横, 奥行き(遠さ)]。線の輝きの外まで届く広さ
+const TRAIL_LIGHT = 9; // 明るさ
+const TRAIL_LIFE = 0.8; // 線が通ったあと、暗くなる速さ(秒)
 const MAP_W = 192,
   MAP_H = 112;
 const LAND_W = 1360,
@@ -171,12 +175,15 @@ const VERT = /* glsl */ `
     float light = pow(max(0.0, dot(n, normalize(vec3(-0.62, 0.35, 0.62)))), 2.2);
     float still = mix(light, max(light, 0.4), smoothstep(0.0, 0.06, m.x + abs(m.y) + crest + m.z + turnLit)); // 動いている所のまわりに、暗い輪を作らない
     vA = ${f(REST)} * (0.45 + 1.1 * still) * (1.0 - ${f(HUSH_DARK)} * m.z) + (${f(GAIN)} * up * (0.03 + 0.72 * light + 0.3 * smoothstep(1.5, 4.5, h)) + ${f(RIDGE_LIGHT)} * up * top * smoothstep(0.5, 2.6, h) * (0.35 + 0.65 * light) + ${f(WAVE_LIGHT)} * run * (0.25 + 0.75 * light) + ${f(TURN_LIGHT)} * turnLit * (0.13 + light) + min(1.0, crest * crest * 1.5) * (${f(CREST_LIGHT)} + 1.1 * light)) * (1.0 - 0.5 * m.z);
+    vec4 trail = texture2D(uTrail, cell(g)); // 線が落とす光(その人の色)
+    vA += ${f(TRAIL_LIGHT)} * trail.a * (0.3 + light) * mix(0.3, 1.0, smoothstep(1.2, 3.2, w.y)); // 手前は粒が密なので、控えめに
     vA *= (0.55 + 0.9 * aSeed.x) * aSeed.w;
     vA *= mix(${f(DROWNED)}, 1.0, smoothstep(-0.12, 0.03, w.z)); // 水の中は、暗い
     if (uFlip > 0.5) vA *= step(0.0, w.z); // 水に映るのは、水の上に出ている所だけ
     vec4 tint = texture2D(uTint, cell(g)); // 盛り上げた人の色 × 高さ
     vTone = mix(vTone, tint.rgb / max(tint.a, 0.001) * ${f(TONE_GAIN)}, min(1.0, ${f(TONE_MIX)} + 0.2 * top * up) * smoothstep(0.02, 0.5, tint.a));
-    float size = uPx * ${f(GRAIN_SIZE)} / w.y * (0.9 + 0.2 * aSeed.z + 0.3 * up);
+    vTone = mix(vTone, trail.rgb / max(trail.a, 0.001) * ${f(TONE_GAIN)}, min(0.9, trail.a * 1.6));
+    float size = uPx * ${f(GRAIN_SIZE)} / w.y * (0.9 + 0.2 * aSeed.z + 0.3 * up + 0.6 * trail.a);
     gl_PointSize = max(1.0, size);
     vA *= min(1.0, size) * mix(0.42, 1.0, smoothstep(0.55, 1.5, w.y)) * (1.0 + (1.1 + ${f(FAR_LIGHT)} * smoothstep(0.02, 0.5, tint.a)) * smoothstep(1.6, 4.5, w.y)); // 手前は粒が大きく重なるので抑え、奥は小さくて暗くなるので足す
     gl_Position = place(w, 1.0);
@@ -313,6 +320,12 @@ interface Person {
   gone: boolean;
 }
 
+// 描いている線の、この 1 コマで進んだ分
+export interface Mark {
+  from: { x: number; y: number };
+  to: { x: number; y: number };
+  color: { r: number; g: number; b: number };
+}
 export function createShakeField({ worldW, renderer, sound }: { worldW: number; renderer: THREE.WebGLRenderer; sound: Pick<Sound, 'impact' | 'sparks'> }) {
   const map = new Float32Array(MAP_W * MAP_H * 4), // 行 = 遠さ, 列 = 画面の横の場所。R = 盛り上がり, G = 波, B = 描いた粒にゆずる所, A = 素早く回したときの波頭
     half = new Uint16Array(map.length),
@@ -346,7 +359,13 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
   };
   const mapRows = rowsOf(MAP_H),
     turnRows = rowsOf(TURN_H);
-  const uniforms = { uEye: { value: new THREE.Vector2() }, uFlip: { value: 0 }, uPeaks: { value: peaksTex }, uLand: { value: landRT.texture }, uSeeds: { value: seeds }, uMap: { value: mapTex }, uW: { value: worldW }, uPx: { value: 200 }, uTint: { value: tintTex }, uTurn: { value: turnMap.tex }, uUpright: { value: uprightMap.tex } };
+  const trail = new Float32Array(MAP_W * MAP_H * 4), // 描いた線が落とす光(色 × 強さ, A = 強さ)
+    trailHalf = new Uint16Array(trail.length),
+    trailTex = new THREE.DataTexture(trailHalf, MAP_W, MAP_H, THREE.RGBAFormat, THREE.HalfFloatType);
+  trailTex.minFilter = trailTex.magFilter = THREE.LinearFilter;
+  trailTex.needsUpdate = true;
+  let trailing = 0; // まだ光が残っている秒数
+  const uniforms = { uEye: { value: new THREE.Vector2() }, uFlip: { value: 0 }, uPeaks: { value: peaksTex }, uLand: { value: landRT.texture }, uSeeds: { value: seeds }, uMap: { value: mapTex }, uW: { value: worldW }, uPx: { value: 200 }, uTint: { value: tintTex }, uTrail: { value: trailTex }, uTurn: { value: turnMap.tex }, uUpright: { value: uprightMap.tex } };
 
   // 粒: 手前から地平線まで、1 行おきに半分ずらして敷きつめる。ほんの少しだけばらす
   const spots = gridOf(ROWS, COLUMN, distanceOf),
@@ -1103,7 +1122,43 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
     }
   }
 
-  function update(dt: number, { pixelsPerUnit = 200, heads = [], t = 0 }: { pixelsPerUnit?: number; heads?: { pos: Spot }[]; t?: number } = {}) {
+  // 描いている線の真下の地面を、その人の色で照らす。地面の上の円なので、遠くほど小さく、平たく見える
+  function light(marks: Mark[], dt: number) {
+    trailing = marks.length ? TRAIL_LIFE * 6 : trailing - dt;
+    if (trailing <= -1) return;
+    const keep = trailing > 0 ? Math.exp(-dt / TRAIL_LIFE) : 0,
+      dx = (worldW * 1.1) / MAP_W;
+    for (let i = 0; i < trail.length; i++) trail[i] *= keep;
+    for (const { from, to, color } of marks) {
+      // 前のコマの場所から、いまの場所まで、すき間なく
+      const steps = Math.min(24, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 0.12) || 1);
+      for (let n = 1; n <= steps; n++) {
+        const x = mix(from.x, to.x, n / steps),
+          q = distanceAt(mix(from.y, to.y, n / steps), NEAR_Q, FAR_Q * 0.9),
+          wide = Math.max((TRAIL[0] * scaleAt(q)) / q, dx * 1.2) , // 画面での、横の半径
+          row = rowOf(q) * MAP_H - 0.5,
+          tall = Math.max(1.2, Math.abs(rowOf(Math.min(FAR_Q, q + (TRAIL[1] * scaleAt(q)))) * MAP_H - 0.5 - row)),
+          col = (x + worldW * 0.55) / dx - 0.5,
+          span = (wide / dx) * 2;
+        for (let j = Math.max(0, Math.ceil(row - tall * 2)); j <= Math.min(MAP_H - 1, row + tall * 2); j++) {
+          for (let i = Math.max(0, Math.ceil(col - span)); i <= Math.min(MAP_W - 1, col + span); i++) {
+            const k = Math.exp(-((((i - col) * dx) / wide) ** 2) - ((j - row) / tall) ** 2) - 0.018,
+              o = (j * MAP_W + i) * 4;
+            if (k <= trail[o + 3]) continue;
+            trail[o] = color.r * k;
+            trail[o + 1] = color.g * k;
+            trail[o + 2] = color.b * k;
+            trail[o + 3] = k;
+          }
+        }
+      }
+    }
+    for (let i = 0; i < trail.length; i++) trailHalf[i] = trail[i] > 0.0005 ? THREE.DataUtils.toHalfFloat(trail[i]) : 0;
+    trailTex.needsUpdate = true;
+    if (trailing <= 0) trailing = -1;
+  }
+
+  function update(dt: number, { pixelsPerUnit = 200, heads = [], marks = [], t = 0 }: { pixelsPerUnit?: number; heads?: { pos: Spot }[]; marks?: Mark[]; t?: number } = {}) {
     uniforms.uEye.value.set(DRIFT[0] * Math.sin(t * 0.13), DRIFT[1] * Math.sin(t * 0.17 + 1)); // 目が、ゆっくり動く
     uniforms.uPx.value = pixelsPerUnit;
     let moving = 0;
@@ -1112,6 +1167,7 @@ export function createShakeField({ worldW, renderer, sound }: { worldW: number; 
       yieldTo(heads, dt);
       dirty = true;
     }
+    light(marks, dt);
     spray.update(dt);
     renewLands();
     drawLand();

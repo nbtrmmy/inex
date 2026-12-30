@@ -17,7 +17,7 @@ const FAR_ROCK = 0.085; // 地平線の起伏
 
 export const GROUND = /* glsl */ `
   ${PROJECT}
-  uniform sampler2D uMap, uPeaks, uLand, uTint; // uPeaks = どの地形が、どれだけ盛り上がっているか
+  uniform sampler2D uMap, uPeaks, uLand, uTint, uTrail; // uPeaks = どの地形が、どれだけ盛り上がっているか
   uniform sampler2D uTurn, uUpright; // 大地が 3D で回った分 [右へ, 奥へ, 上へ, 明るさ] / 上だった向きが、どれだけ動いたか
   uniform float uPx; // ワールドの 1 が、何ピクセルか
   uniform float uFlip; // 1 = 水面に映る姿を描いている

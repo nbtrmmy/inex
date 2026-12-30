@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CURL, HASH, LIT, createGrainPool, type Lights } from './grain-pool.ts';
-import { DRAW_Z, FLOOR_Y, LIGHT_AT, FLOOR_SPREAD, WORLD_H, clamp, f } from './world.ts';
+import { DRAW_Z, FLOOR_Y, LIGHT_AT, FLOOR_SPREAD, GRAIN_AT, WORLD_H, clamp, f } from './world.ts';
 
 // 煙の跡(参考: TouchDesigner の流体の映像)。
 // 通った道から細かい粒が煙のように湧き、渦(カールノイズの流れ)に乗って広がってから、ふわっと消える。
@@ -44,6 +44,7 @@ const STEP = /* glsl */ `
   uniform vec2 uShocks[${MAX_SHOCKS}]; // x, 強さ
   ${HASH}
   ${CURL}
+  ${GRAIN_AT}
   // extra = (最後に押された時刻), birth = (湧いた時刻, 寿命のずれ, 浮力, 落ち着いた明るさ), birth2 = (色, 持ち主 × 2 + 光る粒か)
   void advance(inout vec4 m, inout vec4 extra, vec4 birth, vec4 birth2, ivec2 cell) {
     float age = uNow - birth.x;
@@ -85,7 +86,7 @@ const STEP = /* glsl */ `
     }
     float move = 1.0 - min(1.0, (uNow - extra.x) / ${f(SETTLE)}); // 時間とともに弱まる
     m.zw = m.zw * exp(-1.3 * uDt) + (curl(m.xy * 0.8, uTime * 0.25) * ${f(FLOW)} + vec2(0.0, birth.z * ${f(BUOY)})) * move * uDt;
-    m.xy += m.zw * move * uDt;
+    m.xy += m.zw * move * uDt * min(1.0, grainAt(m.y)); // 奥の煙ほど、ゆっくり動いて見える
     if (m.y < ${f(FLOOR_Y + 0.02)}) {
       // 床より下へは行かない(床の上を横へ流れる)
       m.y = ${f(FLOOR_Y + 0.02)};
@@ -101,6 +102,7 @@ const DRAW = /* glsl */ `
   ${LIT}
   ${LIGHT_AT}
   ${FLOOR_SPREAD}
+  ${GRAIN_AT}
   const vec3 BACK = vec3(0.0075);
   void draw(vec4 m, vec4 extra, vec4 birth, vec4 birth2, int id) {
     float copy = float(gl_InstanceID), age = uNow - birth.x, old = age - birth.y, n = float(id);
@@ -115,7 +117,7 @@ const DRAW = /* glsl */ `
     at.y += spreadAt(m.y, n);
     if (copy > 0.5) at += (fract(sin(vec2(depth * 91.7 + copy * 13.1, depth * 57.3 + copy * 7.7)) * 43758.5453) - 0.5) * 0.12;
     float spark = copy < 0.5 ? step(0.9, fract(depth * 137.0)) : 0.0; // 約 1 割は大きくきらめく粒
-    float size = uPx * (1.0 + depth * 0.5) * (1.0 + 1.2 * spark) * mix(1.0, ${f(SINK_SIZE)}, sink) * (1.0 + 0.5 * fade);
+    float size = uPx * grainAt(m.y) * (1.0 + depth * 0.5) * (1.0 + 1.2 * spark) * mix(1.0, ${f(SINK_SIZE)}, sink) * (1.0 + 0.5 * fade);
     vCol = uGain * lit(col, at) * min(1.0, size * size) * mix(1.0, 0.3, spark); // 1 ピクセル未満の粒は、面積の分だけ暗くする
     gl_PointSize = max(size, 1.0);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 0.0, 1.0);

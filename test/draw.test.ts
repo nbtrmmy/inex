@@ -107,3 +107,65 @@ test('the end of a round shape is not mistaken for a throw, but a straight flick
   const circle = top((k) => [0.5 + 0.4 * Math.sin(k * 6.28), 0.45 - 0.2 * Math.cos(k * 6.28)]), flick = top((k) => [0.5, 0.9 - 0.65 * k * k]);
   assert.ok(circle < 3.2 && flick > 3.5, `${circle} / ${flick}`);
 });
+
+// 線の点の、画面での場所(飛んでいる分も入れて)
+const seen = (stroke: any) => {
+  const { left, wide, high } = box(stroke);
+  return { left: stroke.position.x + left * stroke.scale.x, wide: wide * stroke.scale.x, high: high * stroke.scale.y };
+};
+const ring = (e: any, tick: () => void, id = 'a') => {
+  for (let i = 0; i <= 40; i++) {
+    const a = (i / 40) * Math.PI * 2;
+    e.hearDraw(id, 0, { type: i ? (i < 40 ? 'move' : 'end') : 'start', x: 0.5 + 0.4 * Math.sin(a), y: 0.45 - 0.2 * Math.cos(a), ratio: 0.5 });
+    tick();
+  }
+};
+
+test('a touch lands on the same place of the screen as ever, and is nearer the lower it is', () => {
+  const { experience: e, scene, tick } = createScene(1780);
+  const dash = (y: number) => {
+    for (let i = 0; i < 30; i++) { e.hearDraw(`at${y}`, 0, { type: i ? 'move' : 'start', x: 0.5 + i * 0.01, y, ratio: 0.5 }); tick(); }
+    const at = named(scene, 'stroke').at(-1).geometry, n = at.drawRange.count / 6;   // 真ん中あたりの、高さと太さ
+    const [a, b] = [0, 1].map((side) => at.attributes.position.getY((n >> 1) * 2 + side));
+    return { y: (a + b) / 2, thick: Math.abs(a - b) };
+  };
+  const top = dash(0), middle = dash(0.5), bottom = dash(1);
+  assert.ok(Math.abs(top.y - 3.9) < 0.02 && Math.abs(middle.y - 0.974) < 0.02 && Math.abs(bottom.y + 1.952) < 0.02, `${top.y} ${middle.y} ${bottom.y}`);
+  assert.ok(bottom.thick > middle.thick * 1.5 && middle.thick > top.thick * 1.5, `${top.thick} ${middle.thick} ${bottom.thick}`);
+});
+
+test('a drawing flies away in its own shape when the finger lifts, and is gone in the end', () => {
+  const { experience: e, scene, tick } = createScene(1780);
+  ring(e, tick);
+  const stroke = named(scene, 'stroke')[0], before = seen(stroke);
+  for (let i = 0; i < 27; i++) tick();   // 0.9 秒後
+  const after = seen(stroke);
+  assert.ok(after.wide < before.wide * 0.7, `${before.wide} -> ${after.wide}`);
+  assert.ok(Math.abs(after.wide / after.high / (before.wide / before.high) - 1) < 0.01);
+  for (let i = 0; i < 90; i++) tick();
+  assert.equal(named(scene, 'stroke').length, 0);
+});
+
+test('touching again soon brings the drawing back, so a face can be finished', () => {
+  const { experience: e, scene, tick } = createScene(1780);
+  ring(e, tick);
+  for (let i = 0; i < 11; i++) tick();   // 0.37 秒、指を離す
+  const face = named(scene, 'stroke')[0];
+  assert.ok(face.scale.x < 0.97);
+  for (let i = 0; i < 12; i++) { e.hearDraw('a', 0, { type: i ? 'move' : 'start', x: 0.3, y: 0.4 + i * 0.004, ratio: 0.5 }); tick(); }
+  assert.ok(face.scale.x > 0.99);
+});
+
+test('a line thrown down does not fly away: it still falls into the water', () => {
+  const { experience: e, scene, tick } = createScene(1780);
+  for (let i = 0; i <= 10; i++) { e.hearDraw('a', 0, { type: i ? (i < 10 ? 'move' : 'end') : 'start', x: 0.5, y: 0.2 + 0.6 * (i / 10) ** 2, ratio: 0.5 }); tick(); }
+  const stroke = named(scene, 'stroke')[0];
+  let low = Infinity;
+  for (let i = 0; i < 25; i++) {
+    tick();
+    const at = stroke.geometry;
+    for (let j = 0; j < at.drawRange.count / 3; j++) low = Math.min(low, at.attributes.position.getY(j));
+    assert.equal(stroke.scale.x, 1);
+  }
+  assert.ok(low < -3.3, `${low}`);
+});

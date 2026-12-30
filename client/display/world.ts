@@ -12,10 +12,20 @@ export const f = (n: number) => n.toFixed(4); // シェーダーへは必ず小�
 // 上へ行くほど奥(小さく暗い)、下の床へ近づくほど手前(大きく明るい)。誰でも上にも下にも行けるので、人によるちがいではなく「いる高さ」のちがい。
 // 落ちる玉は手前へ近づいて大きくなり、浮かぶ玉は遠ざかって小さくなる
 const TOP_REF = 4.4; // いちばん奥になる高さ(スマホの上端より少し上)
-const DEPTH_SIZE = [0.25, 2.0] as const; // 大きさの倍率(奥 = 空の高い所, 手前 = 床の近く)
+const DEPTH_SIZE = [0.24, 2.4] as const; // 大きさの倍率 [これより小さくはならない, 水面の近く]。その間は、下の lineAt の遠さで決まる
+const DEPTH_FALL = 1.25; // 遠さで、どれだけ小さくなるか(1 = 本物の遠近)
 const DEPTH_LIGHT = [0.12, 0.95] as const; // 明るさの倍率(奥, 手前)
 const nearAt = (y: number) => clamp01((TOP_REF - y) / (TOP_REF - FLOOR_Y)); // 1 = 手前(床の近く), 0 = 奥(空の高い所)
-export const sizeAt = (y: number) => mix(...DEPTH_SIZE, nearAt(y));
+// 画面のその高さに見えている地面までの遠さ。線は、触った場所の地面の上に描かれる。
+// 目から見て同じ方向の上で、手前や奥へ動かすだけなので、画面での場所は、触った場所のまま変わらない
+export const lineAt = (y: number) => distanceAt(y, 1, 8);
+const DEPTH_MOST = 1.6; // いちばん手前でも、これより大きくしない(なだらかに頭打ち)
+export const sizeAt = (y: number) => {
+  const size = Math.max(DEPTH_SIZE[0], DEPTH_SIZE[1] * lineAt(y) ** -DEPTH_FALL);
+  return size / (1 + (size / DEPTH_MOST) ** 4) ** 0.25;
+};
+// 大きいものほど、面の明るさは抑える(手前で重なっても、白く焼けない)
+export const calmAt = (y: number) => 1 / Math.max(1, sizeAt(y)) ** 1.6;
 export const lightAt = (y: number) => mix(...DEPTH_LIGHT, nearAt(y));
 // 水面に落ちた粒を、手前と奥へ散らす。1 本の線に並ばず、水の上に広がって見える。n = 粒の番号
 export const FLOOR_SPREAD = /* glsl */ `
@@ -48,6 +58,25 @@ export const distanceAt = (y: number, low: number, high: number) => clamp(EYE / 
 export const EVEN = 0.45;
 export const scaleAt = (q: number) => q ** EVEN;
 
+// 線や声を、面(遠さ 1)から離れた所に置いたときの、画面の場所。p = 横 X と、面の上での高さ y。q = 1 なら、そのまま。
+// flip = 1 は、水に映る姿(水面で上下を返して描き、floor.ts がもう一度返して引く)
+export const STAND = /* glsl */ `
+  vec2 standAt(vec2 p, float q, float flip) {
+    float y = ${f(HORIZON)} - (${f(HORIZON)} - mix(p.y, ${f(2 * FLOOR_Y)} - p.y, flip)) / q;
+    return vec2(p.x / q, mix(y, ${f(2 * FLOOR_Y)} - y, flip));
+  }
+`;
+
+// lineAt と、それによる粒の大きさ・動きの速さの倍率(線のまん中あたりの高さで、およそ 1)
+export const GRAIN_AT = /* glsl */ `
+  float lineAt(float y) { return clamp(${f(EYE)} / max(0.01, ${f(HORIZON)} - y), 1.0, 8.0); }
+  float grainAt(float y) { return clamp(1.5 / sqrt(lineAt(y)), 0.6, 1.4); }
+`;
+// 重なりの前後。ほかの表現より奥の、ごく薄い範囲だけを使う
+export const DEPTH_OF = /* glsl */ `
+  float depthOf(float q) { return 0.985 + 0.014 * clamp((log(q) + 1.3) / 4.0, 0.0, 1.0); }
+`;
+
 // g = 大地の上の場所(横 X, 遠さ q)。w = 空間の中の場所(横 X, 遠さ q, 水面からの高さ)
 export const PROJECT = /* glsl */ `
   uniform float uW;
@@ -56,6 +85,5 @@ export const PROJECT = /* glsl */ `
   float distanceOf(float v) { return pow(${f(T0)} - v * ${f(T0 - T1)}, ${f(-1 / ROW)}); }
   float scaleAt(float q) { return pow(q, ${f(EVEN)}); }
   vec2 cell(vec2 g) { return vec2(g.x / (g.y * uW * 1.1) + 0.5, rowOf(g.y)); }
-  // 重なりの前後。ほかの表現より奥の、ごく薄い範囲だけを使う(線や声を隠さない)
-  float depthOf(float q) { return 0.985 + 0.014 * clamp((log(q) + 1.3) / 4.0, 0.0, 1.0); }
+  ${DEPTH_OF}
 `;
