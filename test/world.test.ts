@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EDGE, FAR_Q, FLOOR_Y, HORIZON, NEAR_Q, SWAY, WORLD_H, belowAt, distanceAt, distanceOf, footAt, lineAt, mirrorAt, rowOf, sizeAt } from '../client/display/world.ts';
-import { FACE, FACE_TO, FAR_BIG, NEAR_BIG, facingAt, wayAt } from '../shared/voice-shape.ts';
+import { AIM, FACE, FACE_TO, FAR_BIG, NEAR_BIG, facingAt, wayAt } from '../shared/voice-shape.ts';
 
 test('a place on the ground and its height on the screen can be turned into each other', () => {
   assert.ok(Math.abs(footAt(1) - FLOOR_Y) < 1e-9);   // 線と声の面の足もとは、水面
@@ -40,8 +40,17 @@ test('above the water a line runs into the back, under the water it goes straigh
   assert.ok(gap(-1.2) > 0.8 && gap(1) < gap(-1.2) * 0.65 && gap(2.6) < gap(1) * 0.6, [gap(-1.2), gap(1), gap(2.6)].join(' '));
 });
 
-test('only the near part of the voice turns toward the viewer; the far part keeps its proportions', () => {
-  assert.ok(facingAt(0) === 1 && facingAt(FACE_TO[0]) === 1 && Math.min(...FACE) > 0.4);
+test('the voice wave crosses most of the screen seen from the side, then turns into the back', () => {
+  for (const far of FAR_BIG) {
+    const half = wayAt(0.5, far), across = half.gone * (0.52 + Math.min(...AIM));
+    assert.ok(half.big > 0.9 && across > 0.4, [half.big, across].join(' '));   // 道のりの半分までは、大きいまま横切る
+    assert.ok(wayAt(1, far).big < half.big * 0.55);   // そのあと、はっきり奥へ
+  }
+  assert.ok(Math.min(...AIM) > 0.25);
+});
+
+test('only the near part of the voice gets thicker; the far part keeps its proportions', () => {
+  assert.ok(facingAt(0) === 1 && facingAt(FACE_TO[0]) === 1 && Math.min(...FACE) > 0 && Math.max(...FACE) < 0.6);
   for (const far of FAR_BIG) for (let k = 0; k <= 1; k += 0.05) {
     const { gone } = wayAt(k, far), turn = facingAt(gone);
     assert.ok(turn <= facingAt(wayAt(Math.max(0, k - 0.05), far).gone) + 1e-9);   // 奥へ行くほど、もとの向きに戻る

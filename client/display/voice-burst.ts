@@ -3,10 +3,10 @@ import type { Voice } from '../../shared/protocol.ts';
 import type { Singing } from './sound.ts';
 import { toneOf, toneTex } from './tones.ts';
 import { FLOOR_Y, STAND, clamp01, f, mix, smooth } from './world.ts';
-import { AIM, BANDS, CLIMB, FACE, FACE_LIFT, FACE_TO, FAR_BIG, NEAR_BIG, OUTLINE_GLSL, bandsOfWave, lumpOf, nextTurn, paceAt } from '../../shared/voice-shape.ts';
+import { AIM, BANDS, CLIMB, FACE, FACE_LIFT, FACE_TO, FAR_BIG, NEAR_BIG, OUTLINE_GLSL, TURN, bandsOfWave, lumpOf, nextTurn, paceAt } from '../../shared/voice-shape.ts';
 
 // 声の波。声が画面の外から流れ込み、伸びていく粒の立体を「生み出す」(もとからある形を動かすのではない)
-//  - 奥行き     : 画面の端の手前から入り、太い波のまま横切りながら、反対側の奥、地平線の上の空へ斜めに流れる。大きな声ほど、遠くまで届く
+//  - 奥行き     : 画面の端の手前から入り、横からの姿を見せて横切り、だんだん奥へ曲がって、反対側の地平線の上の空へ流れる。大きな声ほど、遠くまで届く
 //  - 静かなとき : 何もない
 //  - 話し始め   : 画面の左か右の外から、ふわっと入ってきて、向こう側まで伸びる
 //  - 話している間: 同じ 1 つの波が流れ続ける。新しい声は入口から入り、前の声は形を保ったまま先へ流れていく
@@ -121,9 +121,9 @@ const STALE = 0.3; // この秒数、声が届かなければ止まったとみ�
 
 // 奥行きの道のり(NEAR_BIG, FAR_BIG, AIM, CLIMB)は、スマホと同じもの(shared/voice-shape.ts)
 const EASE_REACH = 5; // 届く遠さが、声の大きさを追いかける速さ(速いと、波の先が前後にがたつく)
-const SLANT = 0.4; // 波の厚みが、進む向きの斜めに合わせて、横へずれる割合
-const FACE_SLANT = 0.62; // 手前側で、筒の口がこちらを向く度合い(1 = 断面が、ほぼ丸く見えるが、前と後ろの筋が混ざってぼやける)
-const FACE_HIDE = 0.8; // 手前側で、裏側をさらに暗くする度合い(手前の面の筋が、はっきり見えるように)
+const SLANT = 0.12; // 波の厚みが、進む向きの斜めに合わせて、横へずれる割合
+const FACE_SLANT = 0.08; // 手前側で、筒の口がこちらを向く度合い(大きいと、前と後ろの筋が混ざって、横からの形がぼやける)
+const FACE_HIDE = 0.6; // 手前側で、裏側をさらに暗くする度合い(手前の面の筋が、はっきり見えるように)
 const FACE_BODY = 3.4; // 太くするのは、波の中心からこのくらいまで
 const FACE_GRAIN = 0.35; // 太く見える所の粒を、そのぶん細かくする度合い
 const FACE_EVEN = 1.7; // 広がった面で、粒がまばらに暗くならないように足す明るさ
@@ -131,7 +131,7 @@ const FACE_CROWD = 0.25; // 大勢のとき、手前の太さを増す割合(1 �
 const THICK = 0.06; // 波の厚みの手前側と奥側の、大きさの差
 const FRAY = 1.1; // 溶けるとき、粒がまわりへほどける広さ。小さいと、先が槍のようにとがる
 const EVEN_FAR = 0.65; // 遠くで集まった粒を、どれだけ暗くするか(大きいほど暗い)
-const MELT = 0.6; // 道のりのここから先で、波の姿のまま、粒が少しずつ減って、空へ溶ける(1 = 最後まで溶けない)
+const MELT = 0.68; // 道のりのここから先で、波の姿のまま、粒が少しずつ減って、空へ溶ける(1 = 最後まで溶けない)
 const GRAIN_FAR = 0.45; // 粒の大きさが、遠さでどれだけ変わるか(1 = 本物の遠近のまま)
 
 // 声の高さで、波の姿が変わる。[低い声, 高い声]
@@ -217,14 +217,14 @@ const VERT = /* glsl */ `
   float big; // いま置いた粒の、遠さによる大きさ
   float wider = 1.0; // 手前側で、こちらを向いて太く見える倍率
   vec2 wayAt(float k) { // [大きさ, 画面の上で進んだ割合]
-    float end = info(${4 + PULSES}).z, here = ${f(NEAR_BIG)} * pow(end / ${f(NEAR_BIG)}, k);
-    return vec2(here, (${f(NEAR_BIG)} - here) / (${f(NEAR_BIG)} - end));
+    float far = info(${4 + PULSES}).z, t = max(k, 0.0), less = (${f(NEAR_BIG)} - far) * pow(t, ${f(TURN)});
+    return vec2(max(${f(NEAR_BIG)} - less, 0.1), (k * (${f(NEAR_BIG)} - less * ${f(1 / (TURN + 1))})) / (${f(NEAR_BIG)} - (${f(NEAR_BIG)} - far) * ${f(1 / (TURN + 1))}));
   }
   float facingAt(float gone) { return (1.0 - smoothstep(${f(FACE_TO[0])}, ${f(FACE_TO[1])}, gone)) * info(${4 + PULSES}).w; }
   // 波の中の場所(道のりの向き x, 高さ y, 波の中での手前 z)→ 画面の場所
   vec2 seen(vec3 p) {
     float k = clamp((p.x / uW + 0.52) / 1.05, -0.1, 1.1);
-    // 道のりの上では、同じ割合ずつ小さくなる。そのとき画面では、大きさと場所がまっすぐ対応する(空間を、まっすぐ奥へ進むものと同じ)
+    // 横切りながら、だんだん奥へ曲がる。画面で進む長さは、その場所の大きさに比例する(wayAt)
     vec2 way = wayAt(k);
     float here = way.x, gone = way.y, facing = facingAt(gone), mid = ${byPitch(CENTER_Y, 'tone')};
     float out_ = length(vec2(p.y - mid, p.z)) * ${f(1 / FACE_BODY)}; // 波から離れて散った粒は、広げない(画面じゅうに散らばらないように)
@@ -954,5 +954,5 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
     uniforms.uW.value = w;
   }
   const flip = (on: boolean) => void (uniforms.uFlip.value = on ? 1 : 0); // 水に映る姿を描く間
-  return { group, hear, leave, update, resize, flip, singing: () => streams.map((S) => S.song) };
+  return { group, hear, leave, update, resize, flip, singing: () => streams.map((S) => S.song), presence: () => streams.reduce((most, S) => Math.max(most, S.level), 0) };
 }
