@@ -15,6 +15,7 @@ type Samples = Float32Array<ArrayBuffer>;
 //  - 続く  : 始まりより小さくなっても通す。「し」「す」のような音程のない音も、短ければ続きとみなす
 //  - 止まる: 小さくなってから、少し待って閉じる
 const SEND_EVERY = 32; // 話している間、声を送る間隔 (ms)
+const LEAP = 4; // 前に送ってから、これだけ大きさが変わったら、間隔を待たずに送る (dB)。1 音ごとの強弱を、遅らせない
 const CHECK_EVERY = 15; // 静かな間、声が始まったか調べる間隔 (ms)
 const OPEN_DB = -44; // これより小さい音では始まらない。大きくする(-36 など)ほど、反応しにくい。-36 では、腕を伸ばして持ったときの普通の声が落ちた
 const ABOVE_NOISE = 7; // まわりの騒音より、これだけ大きければ始まる (dB)
@@ -51,12 +52,13 @@ export interface GateState {
 }
 
 export function createVoiceGate() {
-  let open = false, noise = NOISE_START, pitch = 0.5, last = -Infinity, since: number | null = null, voicedAt = 0, loudAt = 0;
+  let open = false, sentDb = 0, noise = NOISE_START, pitch = 0.5, last = -Infinity, since: number | null = null, voicedAt = 0, loudAt = 0;
   let loudSince: number | null = null, begun: number | null = null, peak = -100;
   const state: GateState = { open, db: -100, noise, clarity: 0, took: null }; // 確認用(took = 音が大きくなってから、声と判定するまでの ms)
   const read = (source: Samples | (() => Samples)) => (typeof source === 'function' ? source() : source);
   function step(now: number, samplesOf: Samples | (() => Samples), spectrumOf: Samples | (() => Samples), sampleRate: number): Voice | null {
-    if (now - last < (open ? SEND_EVERY : CHECK_EVERY)) return null;
+    if (now - last < CHECK_EVERY) return null;
+    if (open && now - last < SEND_EVERY && Math.abs(toDb(newestRms(read(samplesOf)) * 5) - sentDb) < LEAP) return null;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     const samples = read(samplesOf);
@@ -92,6 +94,7 @@ export function createVoiceGate() {
       return { volume: 0 };
     }
     state.open = true;
+    sentDb = db;
     pitch = voice.pitch;
     voice.volume = Math.min(1, round3(newestRms(samples, 1024) * 5)); // 音の高さより短い区間(約 21 ms)で測る。声の強弱に、すぐ応えるように
     voice.volume = Math.max(voice.volume, 0.01); // 0 は「止まった」の意味なので、話している間は送らない

@@ -62,7 +62,8 @@ let side: 1 | -1 = Math.random() < 0.5 ? 1 : -1, stopped = Infinity;
 let heard: Voice | null = null; // いま送っている声
 function sendVoice(voice: Voice) {
   if (voice.volume > 0) voice.side = side;
-  outbox.add({ voice }, talking !== voice.volume > 0); // 声の始まりと終わりは、すぐ送る
+  const before = heard?.volume ?? 0, leap = Math.max(voice.volume, before) > 1.5 * Math.min(voice.volume, before);
+  outbox.add({ voice }, talking !== voice.volume > 0 || leap); // 声の始まりと終わり、急な強弱は、すぐ送る
   if (talking && !voice.volume) stopped = performance.now();
   talking = voice.volume > 0;
   heard = talking ? voice : null;

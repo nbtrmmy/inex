@@ -33,33 +33,35 @@ const COUNT = CHUNK * CHUNKS;
 const STREAMS = 96; // 同時に出せる波の数(消えかけのものも入れて)
 
 // 時間
-const FADE_IN = 0.06; // ふわっと現れるまでの秒数
+const FADE_IN = 0.025; // ふわっと現れるまでの秒数
 const FADE_OUT = 0.85; // 声が止まってから、消えきるまでの秒数
 const FADE_CURVE = 1.25; // 消え方。大きいほど、止まった瞬間にすぐ暗くなり、最後はゆっくり消える(1 = まっすぐ)
 const FADE_BACK = 0.15; // 短い間(ま)のあと、同じ波が戻ってくるまでの秒数。話の切れ目で、ちらつかないように
 const JOIN = 0.5; // この秒数までの間(ま)なら、同じ波の続きになる
 const TRAVEL = 1.2; // 入口から向こう側まで流れる時間(伸びるときの速さで)
 const EASE = 1.1; // 小さいほど、はじめに速く伸びて、先でゆっくりになる
-const RUSH = 4; // 入ってくるときの速さ(ふだんの何倍か)。大きいほど、声を出した瞬間に応える
+const RUSH = 5; // 入ってくるときの速さ(ふだんの何倍か)。大きいほど、声を出した瞬間に応える
 const FLOW = [0.4, 1.2] as const; // 伸びきったあと、話し続けている間の流れの速さ(伸びるとき = 1)[小さな声, 大きな声]。大きな声ほど、前へ押し進める
 const SETTLE = 0.1; // 声が止まってから、回転が止まり、入口が閉じるまでの速さ(秒)
 // 声が止まったあとの進み方。マニュアル車のエンジンブレーキのように、離した瞬間からぐっと減速し、止まりきらずに進む
 const BRAKE = 0.16; // 減速にかかる時間(秒)。小さいほど強くブレーキがかかる
 const GLIDE = 0.05; // 減速したあとに残る速さ(単位は FLOW と同じ)
-const HEAD_START = 0.06; // 始まったとき、もう入ってきている分(流れの時間)。波の先頭は薄くて見えないので、その分の待ちをなくす
+const HEAD_START = 0.18; // 始まったとき、もう入ってきている分(流れの時間)。波の先頭は薄くて見えないので、その分の待ちをなくす
 const MIN_LENGTH = 0.7; // 短い一言でも、これだけの長さの波になる
 
 // 大きくなるときは、すぐ応える(声と画面の間に、待ちを感じさせない)。小さくなるときと、高さの変化は、なめらかに
 // 話している間の変化は、全部、行きすぎない同じばねで追いかける(すぐ動き始めて、やわらかく着く)。数字が大きいほど速い。約 4 ÷ 数字 = 9 割まで届く秒数
 const EASE_PITCH = 20; // 声の高さ → 波の高さと太さ
-const EASE_LOUD = [14, 45] as const; // 声の大きさ → 太さ [弱まるとき, 強まるとき]
-const EASE_LIGHT = [14, 50] as const; // 声の大きさ → 明るさ
+const EASE_LOUD = [20, 70] as const; // 声の大きさ → 太さ [弱まるとき, 強まるとき]
+const EASE_LIGHT = [32, 80] as const; // 声の大きさ → 明るさ
 const EASE_SPIN = [8, 40] as const; // 声の大きさ → 回る力。弱まるときは、惰性が残る
 const EASE_WIND = 4.2; // 巻きのきつさ。高さよりゆっくり追いかけて、巻き上がり、ほどける(速いと、波全体がむちのように振り回される)
-const EASE_START = 45; // 話し始めは速い。はじめから、その声の大きさと高さで入ってくる
+const EASE_START = 90; // 話し始めは速い。はじめから、その声の大きさと高さで入ってくる
 const START_TIME = 0.3; // この秒数をかけて、上の速さから、ふだんの速さへ移る
 // 声の終わり。出し終わりには、音がだんだん小さくなるが、話した人は「小さくした」とは思っていない。だから縮ませずに、大きいまま弾けさせる
-const KEEP = 0.28; // 小さくなり始めてから、この秒数は、そのままの大きさで待つ(出し終わりなのか、小さい声で続くのかが、ここで分かる)
+const KEEP = 0.12; // 小さくなり始めてから、この秒数は、太さだけは、そのままで待つ(出し終わりなのか、小さい声で続くのかが、ここで分かる)。長いと、話の強弱に遅れて見える
+const KEEP_LIGHT = 0.3; // 待っている間も、明るさと回る力は、すぐ応える。そのとき、前の強さを残す割合
+const BEAT_HIT = 0.4; // 1 音ごとに、波全体を走り抜ける衝撃の強さ(いちばん大きな声のとき)。話すリズムが、そのまま見える
 const LAST_LOUD = 0.7; // 声が止まったとき、この秒数の間でいちばん大きかった声の大きさで終わる
 const LAST_EASE = 32; // その大きさへ戻る速さ(大きいほど速い)
 const LAST_BURST = [0.25, 1] as const; // 弾ける強さ [小さな声, 大きな声]
@@ -98,7 +100,7 @@ const CORE_AT = 0.35; // 激しさがここを超えると、芯に分かれる(
 const EDGE = [0.35, 0.5] as const; // 大きな声で、羽根の先が重なる所を、白くつぶれないように暗くする割合 [低い声, 高い声]
 // 急に声が大きくなったときの衝撃
 const HIT = [0.25, 0.8] as const; // ふくらむ割合 [低い声, 高い声]
-const HIT_TRAVEL = 0.35; // 入口から向こう側まで走る秒数
+const HIT_TRAVEL = 0.16; // 入口から向こう側まで走る秒数
 const HIT_UP = 0.025; // 立ち上がる速さ(秒)
 const HIT_DOWN = 0.12; // 消える速さ(秒)。大きいほど、長いこぶになる
 // 縁の流れ: 舞う粒は全部、波の上下の輪郭に沿って、その人の色で濃く集まる(ライトセーバーの光のように)。
@@ -551,6 +553,7 @@ function newStream(v: Singer, row: number, lean: number, pitch: number, loud: nu
     glow: 0, // 同じ(明るさ用)
     calm: loud, // 少し前までの声の強さ。これを急に超えたら、衝撃になる
     hit: 0, // 衝撃の強さ
+    kick: 0, // いまの音の始まりが起こす衝撃
     loud: 0, // 少し前までの、いちばん大きかった声の強さ
     loudAge: 0, // それからの秒数
     falling: 0, // 小さくなり始めてからの秒数
@@ -800,12 +803,13 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
       const waiting = S.falling > 0 && S.falling < KEEP; // 出し終わりかもしれない。大きさも高さも、まだ変えない
       const pitch = waiting ? S.now : feel(v.raw, v.usual),
         want = waiting ? S.swell : asked,
+        light = waiting ? mix(asked, S.swell, KEEP_LIGHT) : asked, // 太さが待っている間も、すぐ応える
         pace = ([down, up]: Range, key: Followed) => (want > S[key] ? up : down);
       follow(S, 'now', pitch, EASE_PITCH, dt);
       follow(S, 'wind', S.now * S.now, EASE_WIND, dt);
       follow(S, 'swell', want, pace(EASE_LOUD, 'swell'), dt);
-      follow(S, 'glow', want, pace(EASE_LIGHT, 'glow'), dt);
-      follow(S, 'power', want, pace(EASE_SPIN, 'power'), dt);
+      follow(S, 'glow', light, light > S.glow ? EASE_LIGHT[1] : EASE_LIGHT[0], dt);
+      follow(S, 'power', light, light > S.power ? EASE_SPIN[1] : EASE_SPIN[0], dt);
       S.loudAge += dt;
       if (S.swell >= S.loud) {
         S.loud = S.swell;
@@ -822,6 +826,7 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
         S.beats = v.beats;
         S.beatAge = 0;
         S.ripple = nextTurn(S.ripple);
+        if (S.age > 0.1) S.kick = BEAT_HIT * asked; // 話し始めの 1 音は、入ってくる動きそのものが応える
       }
       S.breath += (v.sound[0] - S.breath) * near(SOUND_MORPH);
       S.hum += (v.sound[2] - S.hum) * near(SOUND_MORPH);
@@ -832,7 +837,9 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
       // 急に大きくなったときの衝撃。話し始めは、ふわっと入るので、そのあとから
       S.calm += (want - S.calm) * near(0.15);
       const push = clamp01((want - S.calm) * 1.6) * smooth(clamp01((S.age - 0.3) / 0.2));
-      S.hit += (push - S.hit) * near(push > S.hit ? HIT_UP : HIT_DOWN);
+      const blow = Math.max(push, S.kick);
+      S.hit += (blow - S.hit) * near(blow > S.hit ? HIT_UP : HIT_DOWN);
+      S.kick *= 1 - near(0.04);
     } else {
       // 声が止まったら、しぼませずに、そのまま保って消す。変化の途中だったら、その動きをやわらかく止める
       // 小さくなりかけていたら、直前の大きさへ戻しながら、外へ弾けさせる
