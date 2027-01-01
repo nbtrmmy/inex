@@ -101,23 +101,24 @@ export const OUTLINE_GLSL = /* glsl */ `
   }
 `;
 
-// 奥行き: 波は、見た目のまま、手前の端から、地平線のまん中あたりの空へ抜けていく。
+// 奥行き: 波は、手前を横切りながら横からの姿を見せ、だんだん奥へ曲がって、反対側の地平線の上の空へ抜けていく(川が曲がっていくように)。
 // 長さ・高さ・厚みが、どこでも同じ割合で小さくなるので、波の形は崩れない(割合がずれると、山が詰まって、とげのようになる)
 export const NEAR_BIG = 1.2; // 入口での大きさ(1 = 線を描く面。world.ts)
-export const FAR_BIG = [0.42, 0.17] as const; // 向こう側での大きさ [小さな声, 大きな声]。大きな声ほど、遠くまで届く
-export const AIM = [-0.05, 0.24] as const; // 抜けていく先(画面の幅に対する割合。0 = 真ん中, 正 = 入口の反対側)。人ごとに決まっていて、大勢でも 1 か所に集まらない
-export const CLIMB = [1.0, 0.45] as const; // 向こう側で、地平線を越えて、空へ昇る高さ(画面で) [低い声, 高い声]
-// 手前側は、筒の口をこちらへ向ける。長さはそのままで、太さだけが増すので、いちばん太い所が正面から大きく見える
-export const FACE_TO = [0.2, 0.8] as const; // 画面の上の道のりで、[ここまでは、いっぱいにこちらを向き, ここで、もとの向きに戻る]。いちばん太い所が、画面の端で切れず、内側に来る
-export const FACE = [0.62, 1.0] as const; // 入口での太さを、どれだけ増すか [低い声(もともと太い), 高い声]
-export const FACE_LIFT = [1.3, -1.3] as const; // そのとき、画面の真ん中へ寄せる高さ(上と下のふちが、画面に収まるように)[低い声, 高い声]
+export const FAR_BIG = [0.3, 0.12] as const; // 向こう側での大きさ [小さな声, 大きな声]。大きな声ほど、遠くまで届く。大きな声の先は、振って動かせるいちばん奥の山(PLACES の 8.6)と同じ遠さ(1 ÷ 8.6)
+export const AIM = [0.46, 0.56] as const; // 抜けていく先(画面の幅に対する割合。0 = 真ん中, 正 = 入口の反対側)。人ごとに決まっていて、大勢でも 1 か所に集まらない
+export const CLIMB = [1.0, 0.35] as const; // 向こう側で、地平線を越えて、空へ昇る高さ(画面で) [低い声, 高い声]
+// 手前側は、太さだけを少し増す。筒の口はほとんどこちらへ向けない(向けると、前と後ろの筋が混ざって、横からの形が見えなくなる)
+export const FACE_TO = [0.15, 0.75] as const; // 画面の上の道のりで、[ここまでは、いっぱいに太く, ここで、もとの太さに戻る]
+export const FACE = [0.15, 0.4] as const; // 入口での太さを、どれだけ増すか [低い声(もともと太い), 高い声]
+export const FACE_LIFT = [0.5, -0.5] as const; // そのとき、画面の真ん中へ寄せる高さ(上と下のふちが、画面に収まるように)[低い声, 高い声]
 export const facingAt = (gone: number) => {
   const k = Math.min(1, Math.max(0, (FACE_TO[1] - gone) / (FACE_TO[1] - FACE_TO[0])));
   return k * k * (3 - 2 * k);
 };
+export const TURN = 2.3; // 奥へ曲がり始める遅さ(大きいほど、長く横切ってから、急に奥へ曲がる)
 // 道のり k(0 = 入口, 1 = 向こう側)の所の、大きさ big と、画面の上で進んだ割合 gone。far = 向こう側での大きさ。
-// 同じ割合ずつ小さくなり、画面では、大きさと場所がまっすぐ対応する(空間を、まっすぐ奥へ進むものと同じ)
+// gone は big を足し合わせたもの。画面で進む長さが、いつもその場所の大きさに比例するので、山の形が詰まらない
 export const wayAt = (k: number, far: number) => {
-  const big = NEAR_BIG * (far / NEAR_BIG) ** k;
-  return { big, gone: (NEAR_BIG - big) / (NEAR_BIG - far) };
+  const less = (NEAR_BIG - far) * k ** TURN;
+  return { big: NEAR_BIG - less, gone: (k * (NEAR_BIG - less / (TURN + 1))) / (NEAR_BIG - (NEAR_BIG - far) / (TURN + 1)) };
 };

@@ -11,6 +11,7 @@ import { EYE, FLOOR_Y, HORIZON, PLANE, f } from './world.ts';
 const RIPPLE_SPEED = 3.2; // 谷のあとを追う輪の、広がる速さ(ワールド単位/秒)
 const RIPPLE_LIGHT = 0.22; // その明るさ。主役は谷なので、控えめに
 const RIM = 0.8; // 谷のふちの線の明るさ
+const HUSH = 0.7; // 声の波が見えている間、岸の線をどれだけ暗くするか(白い線が波の上を横切って、波の形を邪魔しないように)
 const TOP = 0.9; // 水面を描く、いちばん高い所(奥の岸より少し上)
 const SHORE = 0.62; // 岸の線の明るさ
 
@@ -31,7 +32,7 @@ const VERT = /* glsl */ `
 
 const FRAG = /* glsl */ `
   ${GROUND}
-  uniform float uT, uFloor, uGain, uBlur, uHasRefl, uHasLand;
+  uniform float uT, uFloor, uGain, uBlur, uHasRefl, uHasLand, uHush;
   uniform sampler2D uRefl;
   uniform mat4 uVP;
   uniform vec2 uDivers[${DIVERS}]; // x, 強さ
@@ -138,7 +139,7 @@ const FRAG = /* glsl */ `
     float act = smoothstep(0.05, 0.5, length(slope)) + smoothstep(0.05, 0.6, crest);
     float spark = step(0.965, hash(floor(vec2(vP.x * 70.0, dy * 40.0)) + floor(uT * 3.0))) * act * 0.5 * fade;
     float wet = smoothstep(0.02, -0.02, land);
-    gl_FragColor = vec4(vec3(line * ${f(SHORE)} + (body + spark + crest * 0.03 + ring * ${f(RIPPLE_LIGHT)} + rim * ${f(RIM)}) * wet) + refl * wet, 1.0);
+    gl_FragColor = vec4(vec3(line * ${f(SHORE)} * (1.0 - ${f(HUSH)} * uHush) + (body + spark + crest * 0.03 + ring * ${f(RIPPLE_LIGHT)} + rim * ${f(RIM)}) * wet) + refl * wet, 1.0);
     #include <colorspace_fragment>
   }
 `;
@@ -163,6 +164,7 @@ export function createFloor({ worldW, land }: { worldW: number; land?: Record<st
       uHasRefl: { value: 0 },
       uDivers: { value: Array.from({ length: DIVERS }, () => new THREE.Vector2()) },
       uDiverN: { value: 0 },
+      uHush: { value: 0 },
     },
     vertexShader: VERT,
     fragmentShader: FRAG,
@@ -216,10 +218,12 @@ export function createFloor({ worldW, land }: { worldW: number; land?: Record<st
     mat.uniforms.uDiverN.value = some.length;
     some.forEach((d, i) => mat.uniforms.uDivers.value[i].set(d.x, d.k));
   }
+  // 声の波が見えている度合い(0〜1)
+  const hush = (k: number) => void (mat.uniforms.uHush.value = k);
   function clear() {
     live.length = 0;
     many.value = 0;
   }
-  return { mesh, resize, hit, dive, update, clear, setReflection };
+  return { mesh, resize, hit, dive, hush, update, clear, setReflection };
 }
 export type Floor = ReturnType<typeof createFloor>;

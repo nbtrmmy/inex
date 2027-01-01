@@ -105,6 +105,7 @@ export function createExperience(parts: GpuParts = gpuParts) {
     floor.dive(strokes.divers());
     floor.update(dt, t);
     voice?.update(dt, { pixelsPerUnit: stage.pixelsPerUnit() });
+    floor.hush(voice?.presence() ?? 0);
     ground?.update(dt, { pixelsPerUnit: stage.pixelsPerUnit(), heads, marks: strokes.marks(), t });
     const drawing = strokes.motion(),
       singing = voice?.singing() ?? [],

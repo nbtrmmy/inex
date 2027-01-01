@@ -3,10 +3,10 @@ import type { Voice } from '../../shared/protocol.ts';
 import type { Singing } from './sound.ts';
 import { toneOf, toneTex } from './tones.ts';
 import { FLOOR_Y, STAND, clamp01, f, mix, smooth } from './world.ts';
-import { AIM, BANDS, CLIMB, FACE, FACE_LIFT, FACE_TO, FAR_BIG, NEAR_BIG, OUTLINE_GLSL, bandsOfWave, lumpOf, nextTurn, paceAt } from '../../shared/voice-shape.ts';
+import { AIM, BANDS, CLIMB, FACE, FACE_LIFT, FACE_TO, FAR_BIG, NEAR_BIG, OUTLINE_GLSL, TURN, bandsOfWave, lumpOf, nextTurn, paceAt } from '../../shared/voice-shape.ts';
 
 // 声の波。声が画面の外から流れ込み、伸びていく粒の立体を「生み出す」(もとからある形を動かすのではない)
-//  - 奥行き     : 画面の端の手前から入り、太い波のまま横切りながら、反対側の奥、地平線の上の空へ斜めに流れる。大きな声ほど、遠くまで届く
+//  - 奥行き     : 画面の端の手前から入り、横からの姿を見せて横切り、だんだん奥へ曲がって、反対側の地平線の上の空へ流れる。大きな声ほど、遠くまで届く
 //  - 静かなとき : 何もない
 //  - 話し始め   : 画面の左か右の外から、ふわっと入ってきて、向こう側まで伸びる
 //  - 話している間: 同じ 1 つの波が流れ続ける。新しい声は入口から入り、前の声は形を保ったまま先へ流れていく
@@ -33,33 +33,35 @@ const COUNT = CHUNK * CHUNKS;
 const STREAMS = 96; // 同時に出せる波の数(消えかけのものも入れて)
 
 // 時間
-const FADE_IN = 0.06; // ふわっと現れるまでの秒数
+const FADE_IN = 0.025; // ふわっと現れるまでの秒数
 const FADE_OUT = 0.85; // 声が止まってから、消えきるまでの秒数
 const FADE_CURVE = 1.25; // 消え方。大きいほど、止まった瞬間にすぐ暗くなり、最後はゆっくり消える(1 = まっすぐ)
 const FADE_BACK = 0.15; // 短い間(ま)のあと、同じ波が戻ってくるまでの秒数。話の切れ目で、ちらつかないように
 const JOIN = 0.5; // この秒数までの間(ま)なら、同じ波の続きになる
 const TRAVEL = 1.2; // 入口から向こう側まで流れる時間(伸びるときの速さで)
 const EASE = 1.1; // 小さいほど、はじめに速く伸びて、先でゆっくりになる
-const RUSH = 4; // 入ってくるときの速さ(ふだんの何倍か)。大きいほど、声を出した瞬間に応える
+const RUSH = 5; // 入ってくるときの速さ(ふだんの何倍か)。大きいほど、声を出した瞬間に応える
 const FLOW = [0.4, 1.2] as const; // 伸びきったあと、話し続けている間の流れの速さ(伸びるとき = 1)[小さな声, 大きな声]。大きな声ほど、前へ押し進める
 const SETTLE = 0.1; // 声が止まってから、回転が止まり、入口が閉じるまでの速さ(秒)
 // 声が止まったあとの進み方。マニュアル車のエンジンブレーキのように、離した瞬間からぐっと減速し、止まりきらずに進む
 const BRAKE = 0.16; // 減速にかかる時間(秒)。小さいほど強くブレーキがかかる
 const GLIDE = 0.05; // 減速したあとに残る速さ(単位は FLOW と同じ)
-const HEAD_START = 0.06; // 始まったとき、もう入ってきている分(流れの時間)。波の先頭は薄くて見えないので、その分の待ちをなくす
+const HEAD_START = 0.18; // 始まったとき、もう入ってきている分(流れの時間)。波の先頭は薄くて見えないので、その分の待ちをなくす
 const MIN_LENGTH = 0.7; // 短い一言でも、これだけの長さの波になる
 
 // 大きくなるときは、すぐ応える(声と画面の間に、待ちを感じさせない)。小さくなるときと、高さの変化は、なめらかに
 // 話している間の変化は、全部、行きすぎない同じばねで追いかける(すぐ動き始めて、やわらかく着く)。数字が大きいほど速い。約 4 ÷ 数字 = 9 割まで届く秒数
 const EASE_PITCH = 20; // 声の高さ → 波の高さと太さ
-const EASE_LOUD = [14, 45] as const; // 声の大きさ → 太さ [弱まるとき, 強まるとき]
-const EASE_LIGHT = [14, 50] as const; // 声の大きさ → 明るさ
+const EASE_LOUD = [20, 70] as const; // 声の大きさ → 太さ [弱まるとき, 強まるとき]
+const EASE_LIGHT = [32, 80] as const; // 声の大きさ → 明るさ
 const EASE_SPIN = [8, 40] as const; // 声の大きさ → 回る力。弱まるときは、惰性が残る
 const EASE_WIND = 4.2; // 巻きのきつさ。高さよりゆっくり追いかけて、巻き上がり、ほどける(速いと、波全体がむちのように振り回される)
-const EASE_START = 45; // 話し始めは速い。はじめから、その声の大きさと高さで入ってくる
+const EASE_START = 90; // 話し始めは速い。はじめから、その声の大きさと高さで入ってくる
 const START_TIME = 0.3; // この秒数をかけて、上の速さから、ふだんの速さへ移る
 // 声の終わり。出し終わりには、音がだんだん小さくなるが、話した人は「小さくした」とは思っていない。だから縮ませずに、大きいまま弾けさせる
-const KEEP = 0.28; // 小さくなり始めてから、この秒数は、そのままの大きさで待つ(出し終わりなのか、小さい声で続くのかが、ここで分かる)
+const KEEP = 0.12; // 小さくなり始めてから、この秒数は、太さだけは、そのままで待つ(出し終わりなのか、小さい声で続くのかが、ここで分かる)。長いと、話の強弱に遅れて見える
+const KEEP_LIGHT = 0.3; // 待っている間も、明るさと回る力は、すぐ応える。そのとき、前の強さを残す割合
+const BEAT_HIT = 0.4; // 1 音ごとに、波全体を走り抜ける衝撃の強さ(いちばん大きな声のとき)。話すリズムが、そのまま見える
 const LAST_LOUD = 0.7; // 声が止まったとき、この秒数の間でいちばん大きかった声の大きさで終わる
 const LAST_EASE = 32; // その大きさへ戻る速さ(大きいほど速い)
 const LAST_BURST = [0.25, 1] as const; // 弾ける強さ [小さな声, 大きな声]
@@ -98,7 +100,7 @@ const CORE_AT = 0.35; // 激しさがここを超えると、芯に分かれる(
 const EDGE = [0.35, 0.5] as const; // 大きな声で、羽根の先が重なる所を、白くつぶれないように暗くする割合 [低い声, 高い声]
 // 急に声が大きくなったときの衝撃
 const HIT = [0.25, 0.8] as const; // ふくらむ割合 [低い声, 高い声]
-const HIT_TRAVEL = 0.35; // 入口から向こう側まで走る秒数
+const HIT_TRAVEL = 0.16; // 入口から向こう側まで走る秒数
 const HIT_UP = 0.025; // 立ち上がる速さ(秒)
 const HIT_DOWN = 0.12; // 消える速さ(秒)。大きいほど、長いこぶになる
 // 縁の流れ: 舞う粒は全部、波の上下の輪郭に沿って、その人の色で濃く集まる(ライトセーバーの光のように)。
@@ -121,9 +123,9 @@ const STALE = 0.3; // この秒数、声が届かなければ止まったとみ�
 
 // 奥行きの道のり(NEAR_BIG, FAR_BIG, AIM, CLIMB)は、スマホと同じもの(shared/voice-shape.ts)
 const EASE_REACH = 5; // 届く遠さが、声の大きさを追いかける速さ(速いと、波の先が前後にがたつく)
-const SLANT = 0.4; // 波の厚みが、進む向きの斜めに合わせて、横へずれる割合
-const FACE_SLANT = 0.62; // 手前側で、筒の口がこちらを向く度合い(1 = 断面が、ほぼ丸く見えるが、前と後ろの筋が混ざってぼやける)
-const FACE_HIDE = 0.8; // 手前側で、裏側をさらに暗くする度合い(手前の面の筋が、はっきり見えるように)
+const SLANT = 0.12; // 波の厚みが、進む向きの斜めに合わせて、横へずれる割合
+const FACE_SLANT = 0.08; // 手前側で、筒の口がこちらを向く度合い(大きいと、前と後ろの筋が混ざって、横からの形がぼやける)
+const FACE_HIDE = 0.6; // 手前側で、裏側をさらに暗くする度合い(手前の面の筋が、はっきり見えるように)
 const FACE_BODY = 3.4; // 太くするのは、波の中心からこのくらいまで
 const FACE_GRAIN = 0.35; // 太く見える所の粒を、そのぶん細かくする度合い
 const FACE_EVEN = 1.7; // 広がった面で、粒がまばらに暗くならないように足す明るさ
@@ -131,7 +133,10 @@ const FACE_CROWD = 0.25; // 大勢のとき、手前の太さを増す割合(1 �
 const THICK = 0.06; // 波の厚みの手前側と奥側の、大きさの差
 const FRAY = 1.1; // 溶けるとき、粒がまわりへほどける広さ。小さいと、先が槍のようにとがる
 const EVEN_FAR = 0.65; // 遠くで集まった粒を、どれだけ暗くするか(大きいほど暗い)
-const MELT = 0.6; // 道のりのここから先で、波の姿のまま、粒が少しずつ減って、空へ溶ける(1 = 最後まで溶けない)
+const MELT = 0.8; // 道のりのここから先で、粒が少しずつ減って、空へ溶ける(1 = 最後まで溶けない)
+const MELT_SOFT = 0.22; // 粒 1 つが、薄れて消えるまでの道のり
+const MELT_PATCH = 0.16; // 消える場所の、むら。大きいほど、溶けぎわが雲のようにふぞろいになり、切り口に見えない
+const DRIFT = [0.15, 1.5] as const; // 溶ける粒が、波を離れて流される距離 [進む向き(画面の幅に対する割合), 上下のばらけ]
 const GRAIN_FAR = 0.45; // 粒の大きさが、遠さでどれだけ変わるか(1 = 本物の遠近のまま)
 
 // 声の高さで、波の姿が変わる。[低い声, 高い声]
@@ -217,14 +222,14 @@ const VERT = /* glsl */ `
   float big; // いま置いた粒の、遠さによる大きさ
   float wider = 1.0; // 手前側で、こちらを向いて太く見える倍率
   vec2 wayAt(float k) { // [大きさ, 画面の上で進んだ割合]
-    float end = info(${4 + PULSES}).z, here = ${f(NEAR_BIG)} * pow(end / ${f(NEAR_BIG)}, k);
-    return vec2(here, (${f(NEAR_BIG)} - here) / (${f(NEAR_BIG)} - end));
+    float far = info(${4 + PULSES}).z, t = max(k, 0.0), less = (${f(NEAR_BIG)} - far) * pow(t, ${f(TURN)});
+    return vec2(max(${f(NEAR_BIG)} - less, 0.1), (k * (${f(NEAR_BIG)} - less * ${f(1 / (TURN + 1))})) / (${f(NEAR_BIG)} - (${f(NEAR_BIG)} - far) * ${f(1 / (TURN + 1))}));
   }
   float facingAt(float gone) { return (1.0 - smoothstep(${f(FACE_TO[0])}, ${f(FACE_TO[1])}, gone)) * info(${4 + PULSES}).w; }
   // 波の中の場所(道のりの向き x, 高さ y, 波の中での手前 z)→ 画面の場所
   vec2 seen(vec3 p) {
     float k = clamp((p.x / uW + 0.52) / 1.05, -0.1, 1.1);
-    // 道のりの上では、同じ割合ずつ小さくなる。そのとき画面では、大きさと場所がまっすぐ対応する(空間を、まっすぐ奥へ進むものと同じ)
+    // 横切りながら、だんだん奥へ曲がる。画面で進む長さは、その場所の大きさに比例する(wayAt)
     vec2 way = wayAt(k);
     float here = way.x, gone = way.y, facing = facingAt(gone), mid = ${byPitch(CENTER_Y, 'tone')};
     float out_ = length(vec2(p.y - mid, p.z)) * ${f(1 / FACE_BODY)}; // 波から離れて散った粒は、広げない(画面じゅうに散らばらないように)
@@ -237,9 +242,16 @@ const VERT = /* glsl */ `
   float grainAt() { return pow(big, ${f(GRAIN_FAR)}) * pow(wider, ${f(-FACE_GRAIN)}); } // 遠さによる、粒の大きさ
   // 遠くでは粒が集まるので、その分だけ暗くして、面の明るさをそろえる(白いかたまりにしない)
   float evenAt() { return pow(min(big * ${f(1 / NEAR_BIG)}, 1.0), ${f(EVEN_FAR)}) * pow(wider, ${f(FACE_EVEN)}); }
-  vec3 fray(float s, vec3 rnd) { float k = smoothstep(${f(MELT - 0.1)}, 1.0, s); return rnd * length(rnd) * k * k * ${f(FRAY)}; }
-  // 向こう側で溶ける: 粒ごとに、消える所が違う
-  float melt(float s, float dice) { float last = mix(${f(MELT)}, 1.0, dice); return 1.0 - smoothstep(last - 0.08, last, s); }
+  float meltAt(float s) { return smoothstep(${f(MELT)}, 1.05, s); } // 溶け具合
+  vec3 fray(float s, vec3 rnd) { float k = meltAt(s); return rnd * length(rnd) * k * ${f(FRAY)}; }
+  // 向こう側で溶ける: 粒ごとに消える所が違い、その境目も、場所によって前後する
+  float melt(float s, float dice, vec2 at) {
+    float patch_ = sin(at.y * 1.7 + at.x * 0.6 + phase * 3.0 + turned * 0.5) + 0.6 * sin(at.y * 3.9 - at.x * 1.3 + phase * 7.0 - turned * 0.8);
+    float last = mix(${f(MELT)}, 1.0, dice) + ${f(MELT_PATCH)} * 0.6 * patch_ * (1.0 - dice);
+    return (1.0 - smoothstep(last - ${f(MELT_SOFT)}, last, s)) * (1.0 - 0.35 * meltAt(s));
+  }
+  // 溶ける粒は、波が止まる所を越えて、進んでいた向きへ、1 粒ずつ違う距離だけ流れていく(同じ所で止まると、そこが切り口になる)
+  vec2 drift(float s, float far, float off) { float k = meltAt(s); return vec2(${f(DRIFT[0])} * uW * far * far, ${f(DRIFT[1])} * (off - 0.42) * far) * k * sqrt(k); }
   // 画面の上の端で切れて見えないように、溶かす
   float underTop(float y) { return 1.0 - smoothstep(${f(TOP - 0.3)} - min(big, 1.0), ${f(TOP)}, y); }
   // 流れの時間 b に入ってきた声。目盛りの間はなめらかにつなぐ
@@ -364,9 +376,9 @@ const VERT = /* glsl */ `
     vA *= mix(0.45, 1.0, smoothstep(0.0, 0.45, high)); // 細い所は、上下の縁と中が重なるので、白くつぶれないように
     vA *= (1.0 - 0.35 * wild) * burstLight(gone);
     to += fray(s, r2.zxw * 2.0 - 1.0);
-    vec2 spot = seen(to);
+    vec2 spot = seen(to) + drift(s, fract(r2.x * 47.0), fract(r2.y * 59.0));
     vA *= underTop(spot.y) * evenAt();
-    vA *= smoothstep(0.0, 0.05, s) * melt(s, fract(aSeed.y * 43.0)) * smoothstep(0.0, 0.18, b) * smoothstep(0.02, 0.5, h.y);
+    vA *= smoothstep(0.0, 0.05, s) * melt(s, fract(aSeed.y * 43.0), spot) * smoothstep(0.0, 0.18, b) * smoothstep(0.02, 0.5, h.y);
     vA *= smoothstep(${f(FLOOR_Y)}, ${f(FLOOR_Y + 0.6)}, to.y);
     float small = uPx * mix(${f(DUST_SIZE[0])}, ${f(DUST_SIZE[1])}, r2.w) * grainAt();
     gl_PointSize = max(1.0, small);
@@ -457,7 +469,7 @@ const VERT = /* glsl */ `
     p.y += ${byPitch(CENTER_Y, 'tone')} + B.x - ${f(WILD_DROP)} * wild * puff;
     p.x += ahead * 1.05 * uW; // 慣性
     p += fray(along(a) + ahead, rnd);
-    vec2 spot = seen(p); // 右から入る波は、左右が逆
+    vec2 spot = seen(p) + drift(along(a) + ahead, fract(aSeed.w * 149.0), fract(aSeed.y * 83.0)); // 右から入る波は、左右が逆
 
     // 光の向き + ふちの光 + 裏側は暗く。これで立体に見える
     n.x *= side;
@@ -475,7 +487,7 @@ const VERT = /* glsl */ `
     vA *= mix(1.0, smoothstep(0.0, 0.2, abs(wild - ${f(CORE_AT)})), inner) * mix(1.0, ${f(CORE_LIGHT)}, core);
     vA *= clamp(0.35 + 0.65 * puff, 0.5, 1.0); // くびれには粒が集まるので、抑える
     vA *= smoothstep(0.0, 0.18, b) * smoothstep(0.02, 0.5, h.y); // 先頭と、声の切れ目は、やわらかく
-    vA *= open * melt(along(a) + ahead, fract(aSeed.z * 43.0)); // 向こう側で溶ける
+    vA *= open * melt(along(a) + ahead, fract(aSeed.z * 43.0), spot); // 向こう側で溶ける
     vA *= smoothstep(${f(FLOOR_Y)}, ${f(FLOOR_Y + 0.6)}, p.y); // 水面へ届く前に消える
     vA *= underTop(spot.y) * evenAt();
     vA *= (0.5 + 0.5 * fract(aSeed.y * 19.0)) * burstLight(gone);
@@ -551,6 +563,7 @@ function newStream(v: Singer, row: number, lean: number, pitch: number, loud: nu
     glow: 0, // 同じ(明るさ用)
     calm: loud, // 少し前までの声の強さ。これを急に超えたら、衝撃になる
     hit: 0, // 衝撃の強さ
+    kick: 0, // いまの音の始まりが起こす衝撃
     loud: 0, // 少し前までの、いちばん大きかった声の強さ
     loudAge: 0, // それからの秒数
     falling: 0, // 小さくなり始めてからの秒数
@@ -800,12 +813,13 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
       const waiting = S.falling > 0 && S.falling < KEEP; // 出し終わりかもしれない。大きさも高さも、まだ変えない
       const pitch = waiting ? S.now : feel(v.raw, v.usual),
         want = waiting ? S.swell : asked,
+        light = waiting ? mix(asked, S.swell, KEEP_LIGHT) : asked, // 太さが待っている間も、すぐ応える
         pace = ([down, up]: Range, key: Followed) => (want > S[key] ? up : down);
       follow(S, 'now', pitch, EASE_PITCH, dt);
       follow(S, 'wind', S.now * S.now, EASE_WIND, dt);
       follow(S, 'swell', want, pace(EASE_LOUD, 'swell'), dt);
-      follow(S, 'glow', want, pace(EASE_LIGHT, 'glow'), dt);
-      follow(S, 'power', want, pace(EASE_SPIN, 'power'), dt);
+      follow(S, 'glow', light, light > S.glow ? EASE_LIGHT[1] : EASE_LIGHT[0], dt);
+      follow(S, 'power', light, light > S.power ? EASE_SPIN[1] : EASE_SPIN[0], dt);
       S.loudAge += dt;
       if (S.swell >= S.loud) {
         S.loud = S.swell;
@@ -822,6 +836,7 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
         S.beats = v.beats;
         S.beatAge = 0;
         S.ripple = nextTurn(S.ripple);
+        if (S.age > 0.1) S.kick = BEAT_HIT * asked; // 話し始めの 1 音は、入ってくる動きそのものが応える
       }
       S.breath += (v.sound[0] - S.breath) * near(SOUND_MORPH);
       S.hum += (v.sound[2] - S.hum) * near(SOUND_MORPH);
@@ -832,7 +847,9 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
       // 急に大きくなったときの衝撃。話し始めは、ふわっと入るので、そのあとから
       S.calm += (want - S.calm) * near(0.15);
       const push = clamp01((want - S.calm) * 1.6) * smooth(clamp01((S.age - 0.3) / 0.2));
-      S.hit += (push - S.hit) * near(push > S.hit ? HIT_UP : HIT_DOWN);
+      const blow = Math.max(push, S.kick);
+      S.hit += (blow - S.hit) * near(blow > S.hit ? HIT_UP : HIT_DOWN);
+      S.kick *= 1 - near(0.04);
     } else {
       // 声が止まったら、しぼませずに、そのまま保って消す。変化の途中だったら、その動きをやわらかく止める
       // 小さくなりかけていたら、直前の大きさへ戻しながら、外へ弾けさせる
@@ -954,5 +971,5 @@ export function createVoiceBurst({ worldW }: { worldW: number }) {
     uniforms.uW.value = w;
   }
   const flip = (on: boolean) => void (uniforms.uFlip.value = on ? 1 : 0); // 水に映る姿を描く間
-  return { group, hear, leave, update, resize, flip, singing: () => streams.map((S) => S.song) };
+  return { group, hear, leave, update, resize, flip, singing: () => streams.map((S) => S.song), presence: () => streams.reduce((most, S) => Math.max(most, S.level), 0) };
 }
