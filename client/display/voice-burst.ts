@@ -133,7 +133,10 @@ const FACE_CROWD = 0.25; // 大勢のとき、手前の太さを増す割合(1 �
 const THICK = 0.06; // 波の厚みの手前側と奥側の、大きさの差
 const FRAY = 1.1; // 溶けるとき、粒がまわりへほどける広さ。小さいと、先が槍のようにとがる
 const EVEN_FAR = 0.65; // 遠くで集まった粒を、どれだけ暗くするか(大きいほど暗い)
-const MELT = 0.68; // 道のりのここから先で、波の姿のまま、粒が少しずつ減って、空へ溶ける(1 = 最後まで溶けない)
+const MELT = 0.54; // 道のりのここから先で、粒が少しずつ減って、空へ溶ける(1 = 最後まで溶けない)
+const MELT_SOFT = 0.22; // 粒 1 つが、薄れて消えるまでの道のり
+const MELT_PATCH = 0.16; // 消える場所の、むら。大きいほど、溶けぎわが雲のようにふぞろいになり、切り口に見えない
+const DRIFT = [0.15, 1.5] as const; // 溶ける粒が、波を離れて流される距離 [進む向き(画面の幅に対する割合), 上下のばらけ]
 const GRAIN_FAR = 0.45; // 粒の大きさが、遠さでどれだけ変わるか(1 = 本物の遠近のまま)
 
 // 声の高さで、波の姿が変わる。[低い声, 高い声]
@@ -239,9 +242,16 @@ const VERT = /* glsl */ `
   float grainAt() { return pow(big, ${f(GRAIN_FAR)}) * pow(wider, ${f(-FACE_GRAIN)}); } // 遠さによる、粒の大きさ
   // 遠くでは粒が集まるので、その分だけ暗くして、面の明るさをそろえる(白いかたまりにしない)
   float evenAt() { return pow(min(big * ${f(1 / NEAR_BIG)}, 1.0), ${f(EVEN_FAR)}) * pow(wider, ${f(FACE_EVEN)}); }
-  vec3 fray(float s, vec3 rnd) { float k = smoothstep(${f(MELT - 0.1)}, 1.0, s); return rnd * length(rnd) * k * k * ${f(FRAY)}; }
-  // 向こう側で溶ける: 粒ごとに、消える所が違う
-  float melt(float s, float dice) { float last = mix(${f(MELT)}, 1.0, dice); return 1.0 - smoothstep(last - 0.08, last, s); }
+  float meltAt(float s) { return smoothstep(${f(MELT)}, 1.05, s); } // 溶け具合
+  vec3 fray(float s, vec3 rnd) { float k = meltAt(s); return rnd * length(rnd) * k * ${f(FRAY)}; }
+  // 向こう側で溶ける: 粒ごとに消える所が違い、その境目も、場所によって前後する
+  float melt(float s, float dice, vec2 at) {
+    float patch_ = sin(at.y * 1.7 + at.x * 0.6 + phase * 3.0 + turned * 0.5) + 0.6 * sin(at.y * 3.9 - at.x * 1.3 + phase * 7.0 - turned * 0.8);
+    float last = mix(${f(MELT)}, 1.0, dice) + ${f(MELT_PATCH)} * 0.6 * patch_ * (1.0 - dice);
+    return (1.0 - smoothstep(last - ${f(MELT_SOFT)}, last, s)) * (1.0 - 0.35 * meltAt(s));
+  }
+  // 溶ける粒は、波が止まる所を越えて、進んでいた向きへ、1 粒ずつ違う距離だけ流れていく(同じ所で止まると、そこが切り口になる)
+  vec2 drift(float s, float far, float off) { float k = meltAt(s); return vec2(${f(DRIFT[0])} * uW * far * far, ${f(DRIFT[1])} * (off - 0.42) * far) * k * sqrt(k); }
   // 画面の上の端で切れて見えないように、溶かす
   float underTop(float y) { return 1.0 - smoothstep(${f(TOP - 0.3)} - min(big, 1.0), ${f(TOP)}, y); }
   // 流れの時間 b に入ってきた声。目盛りの間はなめらかにつなぐ
@@ -366,9 +376,9 @@ const VERT = /* glsl */ `
     vA *= mix(0.45, 1.0, smoothstep(0.0, 0.45, high)); // 細い所は、上下の縁と中が重なるので、白くつぶれないように
     vA *= (1.0 - 0.35 * wild) * burstLight(gone);
     to += fray(s, r2.zxw * 2.0 - 1.0);
-    vec2 spot = seen(to);
+    vec2 spot = seen(to) + drift(s, fract(r2.x * 47.0), fract(r2.y * 59.0));
     vA *= underTop(spot.y) * evenAt();
-    vA *= smoothstep(0.0, 0.05, s) * melt(s, fract(aSeed.y * 43.0)) * smoothstep(0.0, 0.18, b) * smoothstep(0.02, 0.5, h.y);
+    vA *= smoothstep(0.0, 0.05, s) * melt(s, fract(aSeed.y * 43.0), spot) * smoothstep(0.0, 0.18, b) * smoothstep(0.02, 0.5, h.y);
     vA *= smoothstep(${f(FLOOR_Y)}, ${f(FLOOR_Y + 0.6)}, to.y);
     float small = uPx * mix(${f(DUST_SIZE[0])}, ${f(DUST_SIZE[1])}, r2.w) * grainAt();
     gl_PointSize = max(1.0, small);
@@ -459,7 +469,7 @@ const VERT = /* glsl */ `
     p.y += ${byPitch(CENTER_Y, 'tone')} + B.x - ${f(WILD_DROP)} * wild * puff;
     p.x += ahead * 1.05 * uW; // 慣性
     p += fray(along(a) + ahead, rnd);
-    vec2 spot = seen(p); // 右から入る波は、左右が逆
+    vec2 spot = seen(p) + drift(along(a) + ahead, fract(aSeed.w * 149.0), fract(aSeed.y * 83.0)); // 右から入る波は、左右が逆
 
     // 光の向き + ふちの光 + 裏側は暗く。これで立体に見える
     n.x *= side;
@@ -477,7 +487,7 @@ const VERT = /* glsl */ `
     vA *= mix(1.0, smoothstep(0.0, 0.2, abs(wild - ${f(CORE_AT)})), inner) * mix(1.0, ${f(CORE_LIGHT)}, core);
     vA *= clamp(0.35 + 0.65 * puff, 0.5, 1.0); // くびれには粒が集まるので、抑える
     vA *= smoothstep(0.0, 0.18, b) * smoothstep(0.02, 0.5, h.y); // 先頭と、声の切れ目は、やわらかく
-    vA *= open * melt(along(a) + ahead, fract(aSeed.z * 43.0)); // 向こう側で溶ける
+    vA *= open * melt(along(a) + ahead, fract(aSeed.z * 43.0), spot); // 向こう側で溶ける
     vA *= smoothstep(${f(FLOOR_Y)}, ${f(FLOOR_Y + 0.6)}, p.y); // 水面へ届く前に消える
     vA *= underTop(spot.y) * evenAt();
     vA *= (0.5 + 0.5 * fract(aSeed.y * 19.0)) * burstLight(gone);
